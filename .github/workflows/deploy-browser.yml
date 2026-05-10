@@ -37,7 +37,7 @@ jobs:
       run: dotnet workload install android
 
     - name: Restore dependencies
-      run: dotnet restore ReOsuStoryboardPlayer.Avalonia.sln
+      run: dotnet restore ReOsuStoryboardPlayer.Avalonia.slnx
 
     - name: Build Browser project
       run: |
