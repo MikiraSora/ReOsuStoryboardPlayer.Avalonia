@@ -110,7 +110,8 @@ public partial class HomePageViewModel : PageViewModelBase
             dialogManager.ShowDialog(loadingDialog).NoWait();
             await loadingDialog.WaitForAttachedView();
 
-            var downloadUrl = $"https://dl.sayobot.cn/beatmaps/download/full/{beatmapSetId}";
+            //var downloadUrl = $"https://dl.sayobot.cn/beatmaps/download/full/{beatmapSetId}";
+            var downloadUrl = $"https://txy1.sayobot.cn/download/osz/{beatmapSetId}";
             logger.LogInformationEx($"downloadUrl: {downloadUrl}");
 
             using var httpClient = new HttpClient();
