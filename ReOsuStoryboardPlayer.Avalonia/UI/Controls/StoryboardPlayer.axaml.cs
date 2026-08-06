@@ -8,7 +8,6 @@ using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Models;
@@ -144,7 +143,7 @@ public partial class StoryboardPlayer : UserControl
     {
         base.Render(context);
 
-        var scale = this.GetVisualRoot()?.RenderScaling ?? 1;
+        var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         storyboardDrawOperation.Bounds = new Rect(0, 0, Bounds.Width, Bounds.Height) * scale;
         context?.Custom(storyboardDrawOperation);
 
@@ -218,10 +217,11 @@ public partial class StoryboardPlayer : UserControl
 #if DEBUG
         var storyboardRenderCostTime = stopwatch.Elapsed.TotalMilliseconds;
         var fps = 1000.0f / (storyboardRenderCostTime + storyboardUpdateCostTime);
+        var topLevel = TopLevel.GetTopLevel(this);
 
         string[] lines =
         [
-            $"Bounds: {storyboardDrawOperation.Bounds} Dpi: {this.GetVisualRoot()?.RenderScaling ?? 1:F2}x ClientSize:{this.GetVisualRoot()?.ClientSize}",
+            $"Bounds: {storyboardDrawOperation.Bounds} Dpi: {topLevel?.RenderScaling ?? 1:F2}x ClientSize:{topLevel?.ClientSize}",
             $"FPS/Update/Render: {(double.IsInfinity(fps) ? "--" : fps.ToString("F2"))}/{storyboardUpdateCostTime:F2}ms/{storyboardRenderCostTime:F2}ms",
             $"Rendering Objs: {storyboardUpdater.UpdatingStoryboardObjects.Count}",
             $"Executing Cmds: {storyboardUpdater.UpdatingStoryboardObjects.Sum(x => x.ExecutedCommands.Count)}"

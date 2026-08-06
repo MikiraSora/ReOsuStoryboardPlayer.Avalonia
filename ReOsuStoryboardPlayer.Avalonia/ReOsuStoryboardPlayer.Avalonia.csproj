@@ -29,21 +29,20 @@
     </Target>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia" Version="11.3.8" />
-        <PackageReference Include="Avalonia.Controls.ItemsRepeater" Version="11.1.5" />
-        <PackageReference Include="Avalonia.Skia" Version="11.3.8" />
-        <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.8" />
-        <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.8" />
+        <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Avalonia.Controls.ItemsRepeater" Version="12.0.0" />
+        <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
         <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-        <PackageReference Include="AvaloniaDialogs" Version="3.7.0" />
+        <PackageReference Include="AvaloniaDialogs" Version="3.7.1" />
 
-        <!--Condition below is needed to remove Avalonia.Diagnostics package from build output in Release configuration.-->
-        <PackageReference Condition="'$(Configuration)' == 'Debug'" Include="Avalonia.Diagnostics" Version="11.3.8" />
-        <PackageReference Include="DialogHost.Avalonia" Version="0.9.3" />
+        <!-- Keep developer tools support out of Release application output. -->
+        <PackageReference Condition="'$(Configuration)' == 'Debug'" Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3" />
+        <PackageReference Include="DialogHost.Avalonia" Version="0.12.3" />
         <PackageReference Include="DynamicData" Version="9.4.1" />
-        <PackageReference Include="FluentAvalonia.ProgressRing" Version="1.69.2" />
-        <PackageReference Include="FluentIcons.Avalonia" Version="1.2.313" />
-        <PackageReference Include="FluentIcons.Common" Version="1.2.313" />
+        <PackageReference Include="FluentIcons.Avalonia" Version="2.1.334" />
+        <PackageReference Include="FluentIcons.Common" Version="2.1.334" />
         <PackageReference Include="Injectio" Version="5.1.0" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
         <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />
@@ -53,7 +52,7 @@
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
         <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
-        <PackageReference Include="Xaml.Behaviors" Version="11.3.8.2" />
+        <PackageReference Include="Xaml.Behaviors" Version="12.0.5" />
     </ItemGroup>
 
     <ItemGroup>

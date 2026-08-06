@@ -25,6 +25,9 @@ public class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+#if DEBUG
+        this.AttachDeveloperTools();
+#endif
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -73,6 +76,11 @@ public class App : Application
                     Content = mainView
                 };
                 VisualRoot = desktop.MainWindow;
+                break;
+            case IActivityApplicationLifetime activity:
+                activity.MainViewFactory = () => mainView;
+                mainView.DataContext = mainViewModel;
+                VisualRoot = mainView;
                 break;
             case ISingleViewApplicationLifetime singleViewPlatform:
                 VisualRoot = singleViewPlatform.MainView = mainView;

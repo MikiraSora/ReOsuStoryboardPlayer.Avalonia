@@ -52,6 +52,7 @@ internal class Program
             //.UseVello()
             .UseWin32()
             .UseSkia()
+            .UseHarfBuzz()
             .WithInterFont()
             .AppendDependencyInject(collection =>
                 {

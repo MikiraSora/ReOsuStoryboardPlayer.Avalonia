@@ -2,7 +2,6 @@
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                 xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-                xmlns:ui="using:FluentAvalonia.UI.Controls"
                 xmlns:ui2="using:ReOsuStoryboardPlayer.Avalonia.UI"
                 xmlns:dialogs="clr-namespace:ReOsuStoryboardPlayer.Avalonia.ViewModels.Dialogs.OpenStoryboard"
                 xmlns:views="clr-namespace:ReOsuStoryboardPlayer.Avalonia.Views;assembly=ReOsuStoryboardPlayer.Avalonia"
@@ -15,7 +14,7 @@
     </Design.DataContext>
 
     <Grid ColumnDefinitions="Auto,*" Margin="10">
-        <ui:ProgressRing VerticalAlignment="Center" IsIndeterminate="True" BorderThickness="10" Width="50" Height="50" />
+        <ProgressBar VerticalAlignment="Center" IsIndeterminate="True" Width="50" Height="10" />
         <TextBlock Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding Message}" Margin="4,2" />
     </Grid>
 </views:ViewBase>

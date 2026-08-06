@@ -145,7 +145,8 @@ public class StoryboardLoader
         logger.LogInformationEx("rebuild skImage as gpu texture resources at render context...");
         renderManager.InvokeInRender(drawingContext =>
         {
-            var apiLeaseFeature = drawingContext.TryGetFeature<ISkiaSharpApiLeaseFeature>();
+            var apiLeaseFeature =
+                drawingContext.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) as ISkiaSharpApiLeaseFeature;
             if (apiLeaseFeature == null)
             {
                 logger.LogWarningEx("rebuild resource failed: TryGetFeature<ISkiaSharpApiLeaseFeature>() is null.");
