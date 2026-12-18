@@ -237,7 +237,7 @@ public class StoryboardSpriteRendererTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public void MixedAtlasBatchesKeepOrderAndBlendChanges(bool counted, bool angle)
+    public void MixedAtlasBatchesKeepOrderAndBlendChanges(bool counted, bool windowsGl)
     {
         using var resources = new StoryboardResource();
         resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
@@ -248,7 +248,7 @@ public class StoryboardSpriteRendererTests
         resources.PackFrames([], s => s.Image.Dispose());
         using var bitmap = new SKBitmap(16, 6);
         using var canvas = new SKCanvas(bitmap);
-        using var renderer = new StoryboardSpriteRenderer(counted, angle ? GRBackend.OpenGL : GRBackend.Vulkan, angle);
+        using var renderer = new StoryboardSpriteRenderer(counted, windowsGl ? GRBackend.OpenGL : GRBackend.Vulkan, isWindows: true);
         var wide = Sprite("white", 4, SKColors.Red);
         wide.Scale = new Vector(3, 1);
         var blue = Sprite("blue", 4, SKColors.White.WithAlpha(128));
@@ -275,8 +275,9 @@ public class StoryboardSpriteRendererTests
     [InlineData(StoryboardFilterQuality.Low, false, true, true)]
     [InlineData(StoryboardFilterQuality.Low, true, false, true)]
     [InlineData(StoryboardFilterQuality.High, false, false, true)]
+    [InlineData(StoryboardFilterQuality.Low, false, false, true, false)]
     public void RotatedReflectionKeepsAnchorAndRespectsSampling(
-        StoryboardFilterQuality quality, bool antialias, bool batched, bool angle)
+        StoryboardFilterQuality quality, bool antialias, bool batched, bool openGl, bool windows = true)
     {
         using var resources = new StoryboardResource();
         using var tile = SKSurface.Create(new SKImageInfo(2, 2));
@@ -291,7 +292,7 @@ public class StoryboardSpriteRendererTests
         resources.PackFrames([], s => s.Image.Dispose());
         using var bitmap = new SKBitmap(16, 16);
         using var canvas = new SKCanvas(bitmap);
-        using var renderer = new StoryboardSpriteRenderer(backend: angle ? GRBackend.OpenGL : GRBackend.Vulkan, isAngle: angle);
+        using var renderer = new StoryboardSpriteRenderer(true, openGl ? GRBackend.OpenGL : GRBackend.Vulkan, windows);
         var sprite = Sprite("striped", 8, SKColors.White);
         sprite.Postion = new Vector(8, 12);
         sprite.Scale = new Vector(4, 2);

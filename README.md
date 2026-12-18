@@ -46,7 +46,7 @@ When the probe succeeds on a compatible Win32 surface, Skia can draw directly in
 
 Set `REOSU_DISABLE_VULKAN=1` to skip Vulkan for a driver issue or a benchmark comparison. Remove the variable to restore the saved selection. The player also probes devices when you first open a different API's GPU list. It does not recover a device lost during playback.
 
-On Vulkan and Windows ANGLE, adjacent sprites in the same atlas can share a mesh across rotations, reflections and changes of scale. This path preserves draw order and requires **None** or **Low** filtering with antialiasing off.
+On Vulkan and both Windows OpenGL backends (WGL and ANGLE), adjacent sprites in the same atlas can share a mesh across rotations, reflections and changes of scale. This path preserves draw order and requires **None** or **Low** filtering with antialiasing off.
 
 Windows starts with a 64 MiB Skia GPU cache budget. After uploading each map on Vulkan, the player sets the budget to the estimated size of its textures plus 64 MiB for temporary resources, capped at 512 MiB. This is a cache target. Textures still in use can exceed it.
 

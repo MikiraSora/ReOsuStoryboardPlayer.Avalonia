@@ -45,10 +45,14 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
     public GRBackend? Backend { get; }
 
-    internal StoryboardSpriteRenderer(bool useCountedBatches = true, GRBackend? backend = null, bool isAngle = false)
+    internal StoryboardSpriteRenderer(bool useCountedBatches = true, GRBackend? backend = null)
+        : this(useCountedBatches, backend, OperatingSystem.IsWindows()) { }
+
+    internal StoryboardSpriteRenderer(bool useCountedBatches, GRBackend? backend, bool isWindows)
     {
         Backend = backend;
-        batchMixedTransforms = backend == GRBackend.Vulkan || isAngle;
+        // Skia reports both WGL and ANGLE as OpenGL. Keep WebGL and mobile GL on their existing path.
+        batchMixedTransforms = backend == GRBackend.Vulkan || (isWindows && backend == GRBackend.OpenGL);
         counted = useCountedBatches && SkiaBatch.IsSupported;
         mesh = new SpriteMesh(batchMixedTransforms && counted ? 2048 : 256);
         capacity = counted ? 4096 : 1024;
@@ -222,7 +226,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
             // also ignores antialiasing at the edges of individual quads.
-            // Vulkan and ANGLE can keep a mixed run on one mesh across atlas tiles.
+            // Vulkan and Windows OpenGL can keep a mixed run on one mesh across atlas tiles.
             // Uniform particle runs still take the cheaper DrawAtlas path.
             var useMesh = current == atlas && (batchMixedTransforms
                 ? sx != sy || (mesh.Count > 0 && additive == obj.IsAdditive)
