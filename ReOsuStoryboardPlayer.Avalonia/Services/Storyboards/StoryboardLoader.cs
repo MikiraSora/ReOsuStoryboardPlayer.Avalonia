@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Avalonia;
@@ -85,61 +84,15 @@ public class StoryboardLoader
         logger.LogInformationEx($"storyboardInfo.BeatmapId: {storyboardInfo.BeatmapId}");
         logger.LogInformationEx($"storyboardInfo.BeatmapSetId: {storyboardInfo.BeatmapSetId}");
 
-        List<StoryboardObject> temp_objs_list, parse_osb_Storyboard_objs = new();
-
-        //get objs from osu file
-        var parse_osu_Storyboard_objs = string.IsNullOrWhiteSpace(info.osu_file_path)
-            ? new List<StoryboardObject>()
+        var osuObjects = string.IsNullOrWhiteSpace(info.osu_file_path)
+            ? []
             : await StoryboardParserHelper.GetStoryboardObjects(fsRoot, info.osu_file_path);
-        AdjustZ(parse_osu_Storyboard_objs);
+        var osbObjects = !string.IsNullOrWhiteSpace(info.osb_file_path) && SimpleIO.ExistFile(fsRoot, info.osb_file_path)
+            ? await StoryboardParserHelper.GetStoryboardObjects(fsRoot, info.osb_file_path)
+            : [];
 
-        if (!string.IsNullOrWhiteSpace(info.osb_file_path) &&
-            SimpleIO.ExistFile(fsRoot, info.osb_file_path))
-        {
-            parse_osb_Storyboard_objs =
-                await StoryboardParserHelper.GetStoryboardObjects(fsRoot, info.osb_file_path);
-            AdjustZ(parse_osb_Storyboard_objs);
-        }
-
-        logger.LogInformationEx(".osb/.osu storyboard loaded.");
-
-        temp_objs_list = CombineStoryboardObjects(parse_osb_Storyboard_objs, parse_osu_Storyboard_objs);
-
-        void AdjustZ(List<StoryboardObject> list)
-        {
-            list.Sort((a, b) => (int)(a.FileLine - b.FileLine));
-        }
-
-        List<StoryboardObject> CombineStoryboardObjects(List<StoryboardObject> osb_list,
-            List<StoryboardObject> osu_list)
-        {
-            var result = new List<StoryboardObject>();
-
-            Add(Layer.Background);
-            Add(Layer.Fail);
-            Add(Layer.Pass);
-            Add(Layer.Foreground);
-            Add(Layer.Overlay);
-
-            var z = 0;
-            foreach (var obj in result)
-                obj.Z = z++;
-
-            return result;
-
-            void Add(Layer layout)
-            {
-                result.AddRange(osu_list.Where(x => x.layer == layout)); //先加osu
-                result.AddRange(osb_list.Where(x => x.layer == layout).Select(x =>
-                {
-                    x.FromOsbFile = true;
-                    return x;
-                })); //后加osb覆盖
-            }
-        }
-
-        var objectList = temp_objs_list;
-        logger.LogInformationEx($"loaded {objectList.Count} storybaord objects totally.");
+        var objectList = StoryboardParser.CombineLayers(osuObjects, osbObjects);
+        logger.LogInformationEx($"Loaded {objectList.Count} storyboard objects.");
 
         var resource = await BuildStoryboardResource(fsRoot, objectList, string.Empty);
 
@@ -161,21 +114,16 @@ public class StoryboardLoader
                 return;
             }
 
-            foreach (var resourceKey in objectList.Select(x => x.ImageFilePath).Distinct())
+            // Animation objects refer to a base name, but the loaded images are numbered frames.
+            foreach (var sprite in resource.Textures)
             {
-                var sprite = resource.GetSprite(resourceKey);
-                if (sprite == null)
-                {
-                    logger.LogWarningEx($"rebuild resource failed: sprite is null, key: {resourceKey}");
-                    continue;
-                }
-
                 var img = sprite.Image;
-                if (img.IsTextureBacked)
+                if (img == null || img.IsTextureBacked)
                     continue;
                 var textureImg = img.ToTextureImage(grContext);
+                if (textureImg == null)
+                    continue;
                 sprite.Image = textureImg;
-                logger.LogInformationEx($"rebuild image as texture: {resourceKey}");
                 img.Dispose();
             }
 
@@ -262,6 +210,8 @@ public class StoryboardLoader
         IEnumerable<StoryboardObject> storyboardObjectList, string folder_path)
     {
         Dictionary<string, SpriteResource> CacheDrawSpriteInstanceMap = new();
+        var frames = new HashSet<SpriteResource>();
+        var animations = new HashSet<(string, string, int)>();
 
         var resource = new StoryboardResource();
 
@@ -279,10 +229,14 @@ public class StoryboardLoader
                     break;
 
                 case StoryboardAnimation animation:
+                    if (!animations.Add((animation.FrameBaseImagePath, animation.FrameFileExtension, animation.FrameCount)))
+                        break;
                     for (var index = 0; index < animation.FrameCount; index++)
                     {
-                        var path = animation.FrameBaseImagePath + index + animation.FrameFileExtension;
-                        if (await _get(path) is not SpriteResource)
+                        var path = animation.GetFramePath(index);
+                        if (await _get(path) is SpriteResource frame)
+                            frames.Add(frame);
+                        else
                             logger.LogWarningEx($"not found image:{path}");
                     }
 
@@ -296,6 +250,7 @@ public class StoryboardLoader
             }
 
         resource.PinSpriteInstanceGroups(CacheDrawSpriteInstanceMap);
+        resource.PackFrames(frames, OnDisposeSpriteResource);
 
         return resource;
 

@@ -11,6 +11,7 @@ public partial class PlayPageView : PageViewBase
     private PlayPageViewModel activePlayer;
     private Action<TimeSpan> nextFrame;
     private bool framePending;
+    private bool playing;
 
     public PlayPageView()
     {
@@ -44,6 +45,7 @@ public partial class PlayPageView : PageViewBase
             activePlayer.PropertyChanged -= OnPlaybackChanged;
 
         activePlayer = model;
+        playing = false;
         framePending = false;
         nextFrame = null;
         if (model == null)
@@ -66,7 +68,7 @@ public partial class PlayPageView : PageViewBase
 
     private void OnPlaybackChanged(object sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName != nameof(PlayPageViewModel.CurrentAudioTime))
+        if (args.PropertyName is not (nameof(PlayPageViewModel.CurrentAudioTime) or nameof(PlayPageViewModel.IsControlPanelVisible)))
             return;
 
         if (Dispatcher.CheckAccess())
@@ -80,8 +82,12 @@ public partial class PlayPageView : PageViewBase
         if (activePlayer == null)
             return;
 
-        Player.InvalidateVisual();
-        if (!framePending && activePlayer.AudioPlayer?.IsPlaying == true && TopLevel.GetTopLevel(this) is { } root)
+        // The compositor drives playback. The UI only needs ticks for visible transport controls.
+        var isPlaying = activePlayer.AudioPlayer?.IsPlaying == true;
+        if (!playing || !isPlaying)
+            Player.RefreshFrame();
+        playing = isPlaying;
+        if (!framePending && playing && activePlayer.IsControlPanelVisible && TopLevel.GetTopLevel(this) is { } root)
         {
             framePending = true;
             root.RequestAnimationFrame(nextFrame);

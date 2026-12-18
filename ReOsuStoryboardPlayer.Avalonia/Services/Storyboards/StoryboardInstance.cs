@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Utils.MethodExtensions;
 using ReOsuStoryboardPlayer.Avalonia.Utils.SimpleFileSystem;
 using ReOsuStoryboardPlayer.Core.Base;
+using ReOsuStoryboardPlayer.Core.Kernel;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 
@@ -21,6 +22,7 @@ public class StoryboardInstance(
     public StoryboardInfo StoryboardInfo { get; } = storyboardInfo;
     public BeatmapFolderInfoEx Info { get; private set; } = info;
     public List<StoryboardObject> ObjectList { get; private set; } = objectList;
+    internal StoryboardUpdater Updater { get; } = StoryboardUpdater.CreateForPlayback(objectList);
     public StoryboardResource Resource { get; } = resource;
 
     public void Dispose()

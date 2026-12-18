@@ -9,6 +9,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="ReOsuStoryboardPlayer.Avalonia.Tests" />
         <AvaloniaResource Include="Assets\**" />
     </ItemGroup>
 

@@ -8,6 +8,7 @@ public class SpriteResource(string name, SKImage image, Action<SpriteResource> d
     private bool isDisposed;
     public string Name { get; } = name;
     public SKImage Image { get; set; } = image;
+    internal SKRect AtlasSource { get; set; }
 
     public void Dispose()
     {
