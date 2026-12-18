@@ -22,7 +22,9 @@ Windows: [x64](https://mikirasora.github.io/ReOsuStoryboardPlayer.Avalonia/downl
 
 Playback follows the platform refresh rate by default. In **Player Settings**, uncheck **Sync to display refresh rate** to set a playback FPS limit.
 
-On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. This removes Avalonia's timer delay and disables the WGL swap interval where supported. The display still refreshes at its own rate. Browser and Android playback remain subject to platform frame scheduling.
+On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. This removes Avalonia's timer delay and disables the WGL swap interval where supported.
+
+In the single-threaded browser build, `0` schedules additional rendering between browser animation frames while the page is visible. The browser decides when to present the result. This mode can increase CPU and GPU usage. Positive limits use the regular browser animation loop. Android playback follows the platform scheduler.
 
 ### Full storyboard benchmark on Windows
 

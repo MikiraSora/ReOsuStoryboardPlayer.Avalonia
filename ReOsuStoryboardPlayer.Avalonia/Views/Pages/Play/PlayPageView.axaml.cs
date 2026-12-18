@@ -96,8 +96,9 @@ public partial class PlayPageView : PageViewBase
         playing = isPlaying;
         var showProgress = playing && activePlayer.IsControlPanelVisible;
         // Don't run progress bindings thousands of times per second when the render loop is unlocked.
-        transportTimer.IsEnabled = showProgress && OperatingSystem.IsWindows() &&
-                                   activePlayer.StoryboardPlayerSetting?.EffectivePlaybackFrameRateLimit is 0 or > 60;
+        var limit = activePlayer.StoryboardPlayerSetting?.EffectivePlaybackFrameRateLimit;
+        transportTimer.IsEnabled = showProgress && (OperatingSystem.IsWindows() && limit is 0 or > 60 ||
+                                                    OperatingSystem.IsBrowser() && limit == 0);
         if (showProgress && !transportTimer.IsEnabled && !framePending && TopLevel.GetTopLevel(this) is { } root)
         {
             framePending = true;

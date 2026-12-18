@@ -91,7 +91,10 @@ public partial class StoryboardPlayer : UserControl
             ElementComposition.SetElementChildVisual(this, visual);
             window = TopLevel.GetTopLevel(this) as Window;
             if (window != null)
+            {
                 window.PropertyChanged += OnVisibilityChanged;
+                window.Screens.Changed += OnScreensChanged;
+            }
             RefreshFrame();
         }
         if (storyboardPlayerSetting is not null)
@@ -101,7 +104,10 @@ public partial class StoryboardPlayer : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         if (window != null)
+        {
             window.PropertyChanged -= OnVisibilityChanged;
+            window.Screens.Changed -= OnScreensChanged;
+        }
         window = null;
         if (storyboardPlayerSetting is not null)
             storyboardPlayerSetting.PropertyChanged -= StoryboardPlayerSettingOnPropertyChanged;
@@ -114,6 +120,13 @@ public partial class StoryboardPlayer : UserControl
     private void OnVisibilityChanged(object sender, AvaloniaPropertyChangedEventArgs e)
     {
         if (e.Property == Window.WindowStateProperty || e.Property == IsVisibleProperty)
+            RefreshFrame();
+    }
+
+    private void OnScreensChanged(object sender, EventArgs e)
+    {
+        // Win32 resets its render timer when the display configuration changes.
+        if (storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit != null)
             RefreshFrame();
     }
 
@@ -174,6 +187,8 @@ public partial class StoryboardPlayer : UserControl
         private readonly StoryboardFrame frame = new();
         private Playback state;
         private PlaybackFrameLimiter frameLimiter;
+        private bool pacingActive;
+        private bool pacingDirty;
 #if DEBUG
         private readonly Stopwatch stopwatch = new();
         private TimeSpan? fpsStart;
@@ -186,7 +201,7 @@ public partial class StoryboardPlayer : UserControl
             if (message == Detach || message == Suspend)
             {
                 state = null;
-                pacing?.Restore();
+                RestorePacing();
                 if (message == Suspend)
                     return;
                 renderer.Dispose();
@@ -199,8 +214,9 @@ public partial class StoryboardPlayer : UserControl
             }
             state = (Playback)message;
             if (state.Updater == null)
-                pacing?.Restore();
-            frameLimiter = new PlaybackFrameLimiter(state.FrameRateLimit ?? 0);
+                RestorePacing();
+            pacingDirty = true;
+            frameLimiter = state.FrameRateLimit is > 0 ? new PlaybackFrameLimiter(state.FrameRateLimit.Value) : null;
 #if DEBUG
             fpsStart = null;
             fps = "--";
@@ -213,7 +229,7 @@ public partial class StoryboardPlayer : UserControl
             if (state?.Updater == null)
                 return;
 
-            if (frameLimiter.IsDue(CompositionNow) || state.Audio?.IsPlaying != true)
+            if (frameLimiter == null || frameLimiter.IsDue(CompositionNow) || state.Audio?.IsPlaying != true)
                 Invalidate();
             else
                 RegisterForNextAnimationFrameUpdate();
@@ -226,15 +242,30 @@ public partial class StoryboardPlayer : UserControl
                 return;
 
             using var lease = leaseFeature.Lease();
-            if (state.FrameRateLimit is int limit && state.Audio?.IsPlaying == true)
-                pacing?.Apply(compositor, limit);
-            else
-                pacing?.Restore();
+            var playing = state.Audio?.IsPlaying == true;
+            if (pacingDirty || (pacingActive && !playing))
+            {
+                pacingDirty = false;
+                if (playing && pacing != null && state.FrameRateLimit is int limit)
+                {
+                    pacing.Apply(compositor, limit);
+                    pacingActive = true;
+                }
+                else
+                    RestorePacing();
+            }
             var canvas = lease.SkCanvas;
             canvas.Clear(SKColors.Black);
             DrawStoryboards(canvas);
-            if (state.Audio?.IsPlaying == true)
+            if (playing)
                 RegisterForNextAnimationFrameUpdate();
+        }
+
+        private void RestorePacing()
+        {
+            if (pacingActive)
+                pacing.Restore();
+            pacingActive = false;
         }
 
         private void UpdateStoryboard()
@@ -251,7 +282,7 @@ public partial class StoryboardPlayer : UserControl
             stopwatch.Restart();
 #endif
             // A repaint of the transport controls can also redraw this visual between frames.
-            if (frameLimiter.TryBeginFrame(CompositionNow))
+            if (frameLimiter == null || frameLimiter.TryBeginFrame(CompositionNow))
             {
                 UpdateStoryboard();
 #if DEBUG
