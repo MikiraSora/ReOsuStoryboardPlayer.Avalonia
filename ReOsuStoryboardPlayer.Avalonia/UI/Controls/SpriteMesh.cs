@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
@@ -8,29 +9,42 @@ namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 internal sealed class SpriteMesh : IDisposable
 {
     public const int Capacity = 256;
-    private readonly SKPoint[] positions = new SKPoint[Capacity * 4];
-    private readonly SKPoint[] texture = new SKPoint[Capacity * 4];
-    private readonly SKColor[] colors = new SKColor[Capacity * 4];
-    private readonly ushort[] indices = new ushort[Capacity * 6];
-    private readonly SKPaint paint = new();
-    private SKImage atlas;
-    private SKSamplingOptions sampling;
-    private int previousCount;
-    public int Count { get; private set; }
-
-    public SpriteMesh()
+    private sealed class Buffer
     {
-        for (int i = 0, v = 0; i < indices.Length; i += 6, v += 4)
+        public readonly SKPoint[] Positions;
+        public readonly SKPoint[] Texture;
+        public readonly SKColor[] Colors;
+        public readonly ushort[] Indices;
+
+        public Buffer(int size)
         {
-            indices[i] = (ushort)v;
-            indices[i + 1] = indices[i + 4] = (ushort)(v + 1);
-            indices[i + 2] = indices[i + 3] = (ushort)(v + 2);
-            indices[i + 5] = (ushort)(v + 3);
+            Positions = new SKPoint[size * 4];
+            Texture = new SKPoint[size * 4];
+            Colors = new SKColor[size * 4];
+            Indices = new ushort[size * 6];
+            for (int i = 0, v = 0; i < Indices.Length; i += 6, v += 4)
+            {
+                Indices[i] = (ushort)v;
+                Indices[i + 1] = Indices[i + 4] = (ushort)(v + 1);
+                Indices[i + 2] = Indices[i + 3] = (ushort)(v + 2);
+                Indices[i + 5] = (ushort)(v + 3);
+            }
         }
     }
 
+    private readonly Buffer batch = new(Capacity);
+    private readonly Buffer[] tails = new Buffer[BitOperations.Log2(Capacity)];
+    private readonly SKPaint paint = new();
+    private SKImage atlas;
+    private SKSamplingOptions sampling;
+    private bool additiveBlend;
+    public int Count { get; private set; }
+
     public void Add(SKRect source, SKColor color, float left, float top, float right, float bottom)
     {
+        var positions = batch.Positions;
+        var texture = batch.Texture;
+        var colors = batch.Colors;
         var i = Count++ * 4;
         positions[i] = new SKPoint(left, top);
         positions[i + 1] = new SKPoint(right, top);
@@ -43,7 +57,7 @@ internal sealed class SpriteMesh : IDisposable
         colors[i] = colors[i + 1] = colors[i + 2] = colors[i + 3] = color;
     }
 
-    public void Draw(SKCanvas canvas, SKImage image, SKSamplingOptions options, bool additive)
+    public void Draw(SKCanvas canvas, SKImage image, SKSamplingOptions options, bool additive, bool counted)
     {
         if (atlas != image || sampling != options)
         {
@@ -52,13 +66,35 @@ internal sealed class SpriteMesh : IDisposable
             atlas = image;
             sampling = options;
         }
-        paint.BlendMode = additive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
-        // SkiaSharp consumes the entire array. Collapse the stale triangles in a partial batch.
-        if (previousCount > Count)
-            Array.Clear(positions, Count * 4, (previousCount - Count) * 4);
-        previousCount = Count;
+        if (additiveBlend != additive)
+        {
+            paint.BlendMode = additive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
+            additiveBlend = additive;
+        }
+
+        if (counted)
+        {
+            SkiaBatch.DrawMesh(canvas, batch.Positions, batch.Texture, batch.Colors, batch.Indices, Count, paint);
+            Count = 0;
+            return;
+        }
+
+        // DrawVertices copies all supplied vertices, even for a single quad.
+        // Keep a bounded set of small buffers. Only clear the unused positions.
+        var size = (int)BitOperations.RoundUpToPowerOf2((uint)Count);
+        var buffer = batch;
+        var used = Count * 4;
+        if (size < Capacity)
+        {
+            buffer = tails[BitOperations.Log2((uint)size)] ??= new Buffer(size);
+            Array.Copy(batch.Positions, buffer.Positions, used);
+            Array.Copy(batch.Texture, buffer.Texture, used);
+            Array.Copy(batch.Colors, buffer.Colors, used);
+        }
+        Array.Clear(buffer.Positions, used, buffer.Positions.Length - used);
         Count = 0;
-        canvas.DrawVertices(SKVertexMode.Triangles, positions, texture, colors, SKBlendMode.Modulate, indices, paint);
+        canvas.DrawVertices(SKVertexMode.Triangles, buffer.Positions, buffer.Texture, buffer.Colors,
+            SKBlendMode.Modulate, buffer.Indices, paint);
     }
 
     public void Dispose() => paint.Dispose();

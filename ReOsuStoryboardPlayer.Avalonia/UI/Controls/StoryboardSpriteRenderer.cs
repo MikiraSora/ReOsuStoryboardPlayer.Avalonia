@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Core.Kernel;
@@ -9,8 +10,10 @@ namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 
 internal sealed class StoryboardSpriteRenderer : IDisposable
 {
-    // DrawAtlas takes whole arrays. Round partial batches to a small set of reusable sizes.
-    private const int Capacity = 1024;
+    // Large runs amortize draw calls. The public array overloads need smaller
+    // batches to keep the cost of copying partial buffers bounded.
+    private readonly bool counted;
+    private readonly int capacity;
     private sealed class Buffer(int length)
     {
         public readonly SKRect[] Sources = new SKRect[length];
@@ -18,15 +21,26 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         public readonly SKColor[] Colors = new SKColor[length];
     }
 
-    private readonly Buffer batch = new(Capacity);
-    private readonly Buffer[] tails = new Buffer[Capacity];
+    private readonly Buffer batch;
+    private readonly Buffer[] tails;
     private readonly SKPaint atlasPaint = new();
     private readonly SKPaint imagePaint = new();
     private bool imageAdditive;
     private bool atlasAdditive;
     private SKColor? lastTint;
-    private readonly (SKColor Tint, SKColorFilter Filter)[] tints = new (SKColor, SKColorFilter)[256];
+    private const int TintsPerBucket = 4;
+    private readonly (SKColor Tint, SKColorFilter Filter)[] tints = new (SKColor, SKColorFilter)[256 * TintsPerBucket];
     private readonly SpriteMesh mesh = new();
+
+    public StoryboardSpriteRenderer() : this(true) { }
+
+    internal StoryboardSpriteRenderer(bool useCountedBatches)
+    {
+        counted = useCountedBatches && SkiaBatch.IsSupported;
+        capacity = counted ? 4096 : 1024;
+        batch = new Buffer(capacity);
+        tails = counted ? null : new Buffer[capacity];
+    }
 
     public void Dispose()
     {
@@ -87,6 +101,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         SKImage meshTexture = null;
         SKImage image = null;
         SKRect source = default;
+        var halfWidth = 0f;
+        var halfHeight = 0f;
         var additive = false;
         var count = 0;
 
@@ -95,7 +111,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             if (obj.Color.W == 0 || obj.Scale.X == 0 || obj.Scale.Y == 0)
                 continue;
 
-            if (lastPath != obj.ImageFilePath)
+            if (!ReferenceEquals(lastPath, obj.ImageFilePath))
             {
                 lastPath = obj.ImageFilePath;
                 var sprite = lastPath == null ? null : resources.GetSprite(lastPath);
@@ -103,17 +119,55 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 if (texture != null)
                 {
                     var packed = atlas != null && !sprite.AtlasSource.IsEmpty;
-                    source = packed ? sprite.AtlasSource : SKRect.Create(texture.Width, texture.Height);
+                    source = packed ? sprite.AtlasSource : sprite.Source;
                     current = packed ? atlas : texture;
+                    halfWidth = -0.5f * source.Width;
+                    halfHeight = -0.5f * source.Height;
                 }
             }
             if (texture == null)
                 continue;
 
+            // Most particles are centred and unrotated. Feed the current atlas
+            // batch directly, without converting half-precision anchor offsets.
+            var scale = obj.Scale.X;
+            if (current == image && additive == obj.IsAdditive && mesh.Count == 0 &&
+                scale > 0 && scale == obj.Scale.Y && obj.Rotate == 0 &&
+                !obj.IsHorizonFlip && !obj.IsVerticalFlip &&
+                obj.OriginOffset.X.IsZero && obj.OriginOffset.Y.IsZero)
+            {
+                var left = obj.Position.X + halfWidth * scale;
+                var top = obj.Position.Y + halfHeight * scale;
+                if (left >= clip.Right || top >= clip.Bottom ||
+                    left + source.Width * scale <= clip.Left || top + source.Height * scale <= clip.Top)
+                    continue;
+
+                batch.Sources[count] = source;
+                batch.Transforms[count] = new SKRotationScaleMatrix(scale, 0, left, top);
+                batch.Colors[count] = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
+                if (++count == capacity)
+                {
+                    Flush(canvas, image, sampling, additive, count);
+                    count = 0;
+                }
+                continue;
+            }
+
             var sx = obj.IsHorizonFlip ? -obj.Scale.X : obj.Scale.X;
             var sy = obj.IsVerticalFlip ? -obj.Scale.Y : obj.Scale.Y;
-            var ox = source.Width * ((sx < 0 ? obj.OriginOffset.X : -obj.OriginOffset.X) - 0.5f);
-            var oy = source.Height * ((sy < 0 ? -obj.OriginOffset.Y : obj.OriginOffset.Y) - 0.5f);
+            var ox = obj.OriginOffset.X.IsZero ? halfWidth : source.Width * ((sx < 0 ? obj.OriginOffset.X : -obj.OriginOffset.X) - 0.5f);
+            var oy = obj.OriginOffset.Y.IsZero ? halfHeight : source.Height * ((sy < 0 ? -obj.OriginOffset.Y : obj.OriginOffset.Y) - 0.5f);
+            if (!antialias && (obj.Rotate != 0 || (sx != sy && current != atlas)) &&
+                !clip.Contains(obj.Position.X, obj.Position.Y))
+            {
+                // Every rotated corner is within the sum of its unrotated axis extents.
+                var dx = MathF.Max(MathF.Abs(ox), MathF.Abs(ox + source.Width)) * MathF.Abs(sx);
+                var dy = MathF.Max(MathF.Abs(oy), MathF.Abs(oy + source.Height)) * MathF.Abs(sy);
+                var radius = dx + dy;
+                if (obj.Position.X + radius < clip.Left || obj.Position.Y + radius < clip.Top ||
+                    obj.Position.X - radius > clip.Right || obj.Position.Y - radius > clip.Bottom)
+                    continue;
+            }
             var color = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
@@ -190,7 +244,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             batch.Sources[count] = source;
             batch.Transforms[count] = new SKRotationScaleMatrix(cos, sin, x, y);
             batch.Colors[count] = color;
-            if (++count == Capacity)
+            if (++count == capacity)
             {
                 Flush(canvas, image, sampling, additive, count);
                 count = 0;
@@ -207,7 +261,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     {
         SpritesDrawn += mesh.Count;
         MeshCalls++;
-        mesh.Draw(canvas, atlas, sampling, additive);
+        mesh.Draw(canvas, atlas, sampling, additive, counted);
     }
 
     private void Flush(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, bool additive, int count)
@@ -219,13 +273,22 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             atlasAdditive = additive;
         }
         SpritesDrawn += count;
+        var plain = count >= 16 &&
+            !MemoryMarshal.Cast<SKColor, uint>(batch.Colors.AsSpan(0, count)).ContainsAnyExcept(uint.MaxValue);
+        AtlasCalls++;
+        if (counted)
+        {
+            SkiaBatch.DrawAtlas(canvas, image, batch.Transforms, batch.Sources, plain ? null : batch.Colors,
+                count, sampling, atlasPaint);
+            return;
+        }
         var buffer = batch;
-        if (count < Capacity)
+        if (count < capacity)
         {
             // At most 1/4 unused. Degenerate quads give a single ordered call per tail.
             var step = Math.Max(1, (int)BitOperations.RoundUpToPowerOf2((uint)count) / 8);
             var length = (count + step - 1) & -step;
-            buffer = length == Capacity ? batch : tails[length] ??= new Buffer(length);
+            buffer = length == capacity ? batch : tails[length] ??= new Buffer(length);
             if (buffer != batch)
             {
                 Array.Copy(batch.Sources, buffer.Sources, count);
@@ -234,22 +297,38 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             }
             Array.Clear(buffer.Transforms, count, length - count);
         }
-        AtlasCalls++;
-        canvas.DrawAtlas(image, buffer.Sources, buffer.Transforms, buffer.Colors,
-            SKBlendMode.Modulate, sampling, atlasPaint);
+        if (plain)
+            canvas.DrawAtlas(image, buffer.Sources, buffer.Transforms, sampling, atlasPaint);
+        else
+            canvas.DrawAtlas(image, buffer.Sources, buffer.Transforms, buffer.Colors,
+                SKBlendMode.Modulate, sampling, atlasPaint);
     }
 
-    // Image fallback can alternate tints on every sprite. Bound native memory
-    // even for continuously changing colors and release a collision immediately.
+    // Similar tints often alternate within a frame. Keep a short, most-recent-first
+    // list per hash so a collision doesn't recreate both native filters on every draw.
     private SKColorFilter GetTint(SKColor color)
     {
-        var index = unchecked((uint)color * 0x9e3779b9u) >> 24;
-        ref var slot = ref tints[index];
-        if (slot.Filter != null && slot.Tint == color)
-            return slot.Filter;
-        var filter = SKColorFilter.CreateBlendMode(color, SKBlendMode.Modulate);
-        slot.Filter?.Dispose();
-        slot = (color, filter);
+        var hash = (int)(unchecked((uint)color * 0x9e3779b9u) >> 24);
+        var bucket = tints.AsSpan(hash * TintsPerBucket, TintsPerBucket);
+        var index = 0;
+        while (index < bucket.Length && bucket[index].Tint != color)
+            index++;
+
+        SKColorFilter filter;
+        if (index == bucket.Length)
+        {
+            filter = SKColorFilter.CreateBlendMode(color, SKBlendMode.Modulate);
+            bucket[--index].Filter?.Dispose();
+        }
+        else
+        {
+            filter = bucket[index].Filter;
+            if (index == 0)
+                return filter;
+        }
+        for (; index > 0; index--)
+            bucket[index] = bucket[index - 1];
+        bucket[0] = (color, filter);
         return filter;
     }
 
@@ -264,15 +343,19 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         if (lastTint != color)
         {
             var white = color.Red == 255 && color.Green == 255 && color.Blue == 255;
-            imagePaint.Color = white ? color : SKColors.White;
-            imagePaint.ColorFilter = white ? null : GetTint(color);
+            var wasWhite = lastTint is { Red: 255, Green: 255, Blue: 255 };
+            if (white || wasWhite || lastTint == null)
+                imagePaint.Color = white ? color : SKColors.White;
+            if (!white || !wasWhite)
+                imagePaint.ColorFilter = white ? null : GetTint(color);
             lastTint = color;
         }
         canvas.Save();
         try
         {
             canvas.Translate(obj.Position.X, obj.Position.Y);
-            canvas.RotateRadians(obj.Rotate);
+            if (obj.Rotate != 0)
+                canvas.RotateRadians(obj.Rotate);
             canvas.Scale(sx, sy);
             canvas.DrawImage(image, ox, oy, sampling, imagePaint);
         }
