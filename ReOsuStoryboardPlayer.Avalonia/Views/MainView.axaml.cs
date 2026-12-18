@@ -14,7 +14,8 @@ public partial class MainView : UserControl
     {
         renderInvoker = new RenderActionInvoker(renderManager);
         InitializeComponent();
-        renderManager.OnRequestInvaildVisual += () => InvalidateVisual();
+        AttachedToVisualTree += (_, _) => renderManager.OnRequestInvaildVisual += InvalidateVisual;
+        DetachedFromVisualTree += (_, _) => renderManager.OnRequestInvaildVisual -= InvalidateVisual;
     }
 
     public override void Render(DrawingContext context)

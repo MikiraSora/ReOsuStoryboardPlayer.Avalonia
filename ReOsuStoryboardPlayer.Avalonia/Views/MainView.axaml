@@ -13,7 +13,7 @@
         <vm:MainViewModel />
     </Design.DataContext>
 
-    <views:ReactiveDialogHost OverlayBackground="WhiteSmoke">
+    <views:ReactiveDialogHost OverlayBackground="WhiteSmoke" IsMultipleDialogsEnabled="True">
         <Grid>
             <TransitioningContentControl Content="{Binding  PageNavigationManager.CurrentPageViewModel}" />
         </Grid>

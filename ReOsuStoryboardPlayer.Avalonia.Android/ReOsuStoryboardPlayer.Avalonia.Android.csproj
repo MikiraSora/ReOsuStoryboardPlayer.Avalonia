@@ -1,28 +1,24 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
-		<TargetFramework>net10.0-android</TargetFramework>
-		<SupportedOSPlatformVersion>21</SupportedOSPlatformVersion>
+		<TargetFramework>net11.0-android</TargetFramework>
+		<SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
 		<ApplicationId>moe.MikiraSora.ReOsuStoryboardPlayer</ApplicationId>
 		<ApplicationVersion>1</ApplicationVersion>
 		<ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
 		<AcceptAndroidSDKLicenses>true</AcceptAndroidSDKLicenses>
-		<AndroidPackageFormat>apk</AndroidPackageFormat>
+		<AndroidPackageFormats>apk</AndroidPackageFormats>
 		<LangVersion>preview</LangVersion>
 	</PropertyGroup>
 	
 	<PropertyGroup Condition="'$(Configuration)'=='Debug'">
 		<JavaMaximumHeapSize>2G</JavaMaximumHeapSize>
-		<AndroidEnableProfiledAot>False</AndroidEnableProfiledAot>
-		<RunAOTCompilation>false</RunAOTCompilation>
 		<AvaloniaXamlIlDebuggerLaunch>True</AvaloniaXamlIlDebuggerLaunch>
 	</PropertyGroup>
 	
 	<PropertyGroup Condition="'$(Configuration)'=='Release'">
 		<JavaMaximumHeapSize>2G</JavaMaximumHeapSize>
-		<AndroidEnableProfiledAot>True</AndroidEnableProfiledAot>
 		<UseFastDeployment>false</UseFastDeployment>
-		<RunAOTCompilation>true</RunAOTCompilation>
 		<PublishTrimmed>true</PublishTrimmed>
 	</PropertyGroup>
 
@@ -34,8 +30,10 @@
 
 	<ItemGroup>
 		<PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
-		<PackageReference Include="Xamarin.AndroidX.Core.SplashScreen" Version="1.0.1.1" />
-		<PackageReference Include="Xamarin.AndroidX.Media3.ExoPlayer" Version="1.8.0" />
+		<PackageReference Include="Injectio" Version="$(InjectioVersion)" />
+		<PackageReference Include="Xamarin.AndroidX.AppCompat" Version="1.8.0" />
+		<PackageReference Include="Xamarin.AndroidX.Core.SplashScreen" Version="1.2.0.3" />
+		<PackageReference Include="Xamarin.AndroidX.Media3.ExoPlayer" Version="1.11.1" />
 	</ItemGroup>
 
 	<ItemGroup>
