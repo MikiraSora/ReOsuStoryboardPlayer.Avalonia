@@ -507,7 +507,7 @@ public partial class StoryboardPlayer : UserControl
         {
             // 注意：MeasureText 对于空字符串返回 0，我们仍然需要绘制空白占位（可忽略）
             if (!string.IsNullOrEmpty(line))
-                canvas.DrawText(line, bgLeft + padding, curBaseline, textFont, textPaint);
+                canvas.DrawText(line, bgLeft + padding, curBaseline, SKTextAlign.Left, textFont, textPaint);
             curBaseline += lineHeight;
         }
     }

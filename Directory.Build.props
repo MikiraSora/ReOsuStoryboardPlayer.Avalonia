@@ -1,6 +1,7 @@
 <Project>
 	<PropertyGroup>
 		<AvaloniaVersion>12.2.2</AvaloniaVersion>
+		<SkiaSharpVersion>4.159.0</SkiaSharpVersion>
 		<MicrosoftExtensionsVersion>11.0.1</MicrosoftExtensionsVersion>
 		<InjectioVersion>6.3.0</InjectioVersion>
 		<!-- 禁止代码分析警告CA2017 -->
