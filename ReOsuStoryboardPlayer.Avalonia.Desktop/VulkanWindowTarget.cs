@@ -106,10 +106,10 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         Check(instance.vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, out count));
         var modes = new VkPresentModeKHR[count];
         Check(instance.vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, modes));
-        var mailbox = Array.IndexOf(modes, VkPresentModeKHR.Mailbox) >= 0;
-        // FIFO paces synchronized playback even on Mailbox devices. Mailbox
-        // can replace queued frames, leaving pacing up to the render timer.
-        var canSwitch = (mailbox || Array.IndexOf(modes, VkPresentModeKHR.Immediate) >= 0) &&
+        // FIFO paces synchronized playback. Prefer Immediate for manual
+        // pacing because some drivers throttle visible Mailbox windows.
+        var immediate = Array.IndexOf(modes, VkPresentModeKHR.Immediate) >= 0;
+        var canSwitch = (immediate || Array.IndexOf(modes, VkPresentModeKHR.Mailbox) >= 0) &&
                         Array.IndexOf(modes, VkPresentModeKHR.Fifo) >= 0;
         manualPlayback = canSwitch && presentation.ManualPlayback;
         var extent = caps.currentExtent;
@@ -136,7 +136,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
             preTransform = caps.currentTransform,
             compositeAlpha = VkCompositeAlphaFlagsKHR.Opaque,
             presentMode = !manualPlayback ? VkPresentModeKHR.Fifo :
-                mailbox ? VkPresentModeKHR.Mailbox : VkPresentModeKHR.Immediate,
+                immediate ? VkPresentModeKHR.Immediate : VkPresentModeKHR.Mailbox,
             clipped = true
         };
         var result = device.vkCreateSwapchainKHR(in info, out var chain);
