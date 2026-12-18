@@ -19,17 +19,23 @@ public sealed class BrowserPersistence : IPersistence
 
     private async Task<StoryboardPlayerSetting> Read()
     {
+        StoryboardPlayerSetting result = null;
         try
         {
             var json = await LocalStorageInterop.Load(Key);
             if (!string.IsNullOrWhiteSpace(json))
-                return JsonSerializer.Deserialize(json, StoryboardPlayerSetting.JsonTypeInfo) ?? new();
+                result = JsonSerializer.Deserialize(json, StoryboardPlayerSetting.JsonTypeInfo);
         }
         catch (Exception e)
         {
             LoadError = $"Could not read browser settings. Using defaults. {e.Message}";
         }
-        return new();
+#if !WASM_ENABLE_THREADS
+        // Deserialization can change the global Core setting even if a later field fails.
+        // A single-threaded runtime cannot schedule Core's parallel update loop.
+        Setting.UpdateThreadCount = 1;
+#endif
+        return result ?? new();
     }
 
     public async Task Save()

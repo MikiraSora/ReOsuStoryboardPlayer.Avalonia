@@ -11,5 +11,6 @@
         <ProjectReference Include="..\ReOsuStoryboardPlayer.Avalonia\ReOsuStoryboardPlayer.Avalonia.csproj" />
         <!-- Exercise version selection without a Windows target or a Vulkan installation. -->
         <Compile Include="..\ReOsuStoryboardPlayer.Avalonia.Desktop\VulkanProbe.cs" Link="Desktop\VulkanProbe.cs" />
+        <Compile Include="..\ReOsuStoryboardPlayer.Avalonia.Desktop\ServiceImplement\Render\StoryboardUpdateWorker.cs" Link="Desktop\StoryboardUpdateWorker.cs" />
     </ItemGroup>
 </Project>

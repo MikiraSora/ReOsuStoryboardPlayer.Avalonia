@@ -24,7 +24,7 @@ Playback follows the platform refresh rate by default. In **Player Settings**, u
 
 On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. With synchronization off, ANGLE and native OpenGL disable the swap interval where supported. Vulkan keeps Mailbox when available. On devices without Mailbox, the player uses Immediate if the driver supports it. Immediate can cause tearing. Drivers that only support FIFO can still limit playback to the display refresh rate.
 
-In the single-threaded browser build, `0` schedules additional rendering between browser animation frames while the page is visible. The browser decides when to present the result. This mode can increase CPU and GPU usage. Positive limits use the regular browser animation loop. Android playback follows the platform scheduler.
+In the single-threaded browser build, `0` schedules additional rendering between browser animation frames while the page is visible. The browser decides when to present the result. This mode can increase CPU and GPU usage. Positive limits use the regular browser animation loop. The browser always evaluates each storyboard frame synchronously in this build, even when saved settings request more update threads. The background snapshot worker is part of the Windows desktop project only. Android playback follows the platform scheduler.
 
 Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports the active graphics API, storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
 

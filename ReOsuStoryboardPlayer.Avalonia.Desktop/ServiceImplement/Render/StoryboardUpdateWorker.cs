@@ -4,7 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using ReOsuStoryboardPlayer.Core.Kernel;
 
-namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
+namespace ReOsuStoryboardPlayer.Avalonia.Desktop.ServiceImplement.Render;
 
 // The worker is the sole updater while a job is pending. The compositor
 // renders an independent snapshot and exchanges buffers after completion.

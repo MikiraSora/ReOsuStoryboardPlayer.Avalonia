@@ -86,8 +86,10 @@ public partial class StoryboardPlayer : UserControl
         base.OnAttachedToVisualTree(e);
         if (ElementComposition.GetElementVisual(this)?.Compositor is { } compositor)
         {
-            var pacing = (Application.Current as App)?.RootServiceProvider?.GetService<IPlaybackFramePacing>();
-            visual = compositor.CreateCustomVisual(new StoryboardVisual(compositor, pacing, ReportPerformance));
+            var services = (Application.Current as App)?.RootServiceProvider;
+            var pacing = services?.GetService<IPlaybackFramePacing>();
+            var pipeline = OperatingSystem.IsWindows() ? services?.GetService<IStoryboardUpdatePipeline>() : null;
+            visual = compositor.CreateCustomVisual(new StoryboardVisual(compositor, pacing, pipeline, ReportPerformance));
             visual.Size = new Vector(Bounds.Width, Bounds.Height);
             ElementComposition.SetElementChildVisual(FrameHost, visual);
             window = TopLevel.GetTopLevel(this) as Window;
@@ -205,15 +207,13 @@ public partial class StoryboardPlayer : UserControl
         bool Wide, StoryboardFilterQuality Quality, bool Antialias, int? FrameRateLimit, PlaybackStatistics Statistics);
 
     private sealed class StoryboardVisual(Compositor compositor, IPlaybackFramePacing pacing,
-        Action<PlaybackStatistics, string> reportPerformance) : CompositionCustomVisualHandler
+        IStoryboardUpdatePipeline pipeline, Action<PlaybackStatistics, string> reportPerformance) : CompositionCustomVisualHandler
     {
         public static readonly object Detach = new();
         public static readonly object Suspend = new();
         public static readonly object SurfaceChanged = new();
         private StoryboardSpriteRenderer renderer;
         private StoryboardFrame frame = new();
-        private StoryboardUpdateWorker worker;
-        private TimeSpan lastFrame;
         private Playback state;
         private PlaybackFrameLimiter frameLimiter;
         private bool pacingActive;
@@ -226,9 +226,7 @@ public partial class StoryboardPlayer : UserControl
                 pacingDirty = true;
                 return;
             }
-            worker?.Dispose();
-            worker = null;
-            lastFrame = default;
+            pipeline?.Reset();
             if (message == Detach || message == Suspend)
             {
                 state = null;
@@ -295,28 +293,12 @@ public partial class StoryboardPlayer : UserControl
         private long UpdateStoryboard(bool measure, bool playing)
         {
             var position = (float)(state.Audio?.CurrentTime.TotalMilliseconds ?? 0);
-            var pending = worker?.Pending == true;
-            var ticks = pending ? worker.Finish(ref frame) : 0;
-            if (!pending || !worker.CanDisplay(position, playing))
-            {
-                var start = measure ? Stopwatch.GetTimestamp() : 0;
-                state.Updater.Update(position, frame);
-                ticks = measure ? Stopwatch.GetTimestamp() - start : 0;
-            }
-#if DEBUG
-            // The diagnostic overlay reads mutable Core command lists after drawing.
-            if (measure)
-                return ticks;
-#endif
-            if (OperatingSystem.IsWindows() && state.FrameRateLimit == 0 && playing &&
-                StoryboardUpdateWorker.ShouldStart(frame.Count, CompositionNow - lastFrame) &&
-                Environment.ProcessorCount >= 4)
-            {
-                worker ??= new StoryboardUpdateWorker(state.Updater);
-                worker.Start(position, measure);
-            }
-            lastFrame = CompositionNow;
-            return ticks;
+            if (OperatingSystem.IsWindows() && pipeline != null && state.FrameRateLimit == 0)
+                return pipeline.Update(state.Updater, ref frame, position, CompositionNow, playing, measure);
+
+            var start = measure ? Stopwatch.GetTimestamp() : 0;
+            state.Updater.Update(position, frame);
+            return measure ? Stopwatch.GetTimestamp() - start : 0;
         }
 
         private void DrawStoryboards(SKCanvas canvas, bool playing)
