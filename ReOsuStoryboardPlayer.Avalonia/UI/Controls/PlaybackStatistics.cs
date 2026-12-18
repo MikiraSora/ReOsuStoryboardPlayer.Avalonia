@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using Avalonia.OpenGL;
 using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using SkiaSharp;
 
@@ -14,6 +15,19 @@ internal sealed class PlaybackStatistics(Task<GraphicsStatus> graphicsStatus = n
     private long totalDrawTicks;
 
     internal readonly record struct Averages(double Fps, double FrameMs, double UpdateMs, double DrawMs);
+
+    // Avalonia maps the WebGL context's major version to its GLES profile.
+    internal static string BrowserBackendName(GRBackend? backend, GlVersion? version) => backend switch
+    {
+        null => "Software 2D",
+        GRBackend.OpenGL => version switch
+        {
+            { Type: GlProfileType.OpenGLES, Major: 3 } => "WebGL 2",
+            { Type: GlProfileType.OpenGLES, Major: 2 } => "WebGL 1",
+            _ => "WebGL"
+        },
+        _ => backend.ToString()
+    };
 
     internal string BackendName(GRBackend? skiaBackend)
     {

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using Avalonia.OpenGL;
 using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 using SkiaSharp;
@@ -10,6 +11,16 @@ namespace ReOsuStoryboardPlayer.Avalonia.Tests;
 
 public class PlaybackStatisticsTests
 {
+    [Fact]
+    public void BrowserOverlayReportsOnlyTheObservedWebGlVersion()
+    {
+        Assert.Equal("WebGL 2", PlaybackStatistics.BrowserBackendName(GRBackend.OpenGL, new GlVersion(GlProfileType.OpenGLES, 3, 0)));
+        Assert.Equal("WebGL 1", PlaybackStatistics.BrowserBackendName(GRBackend.OpenGL, new GlVersion(GlProfileType.OpenGLES, 2, 0)));
+        Assert.Equal("WebGL", PlaybackStatistics.BrowserBackendName(GRBackend.OpenGL, null));
+        Assert.Equal("WebGL", PlaybackStatistics.BrowserBackendName(GRBackend.OpenGL, new GlVersion(GlProfileType.OpenGL, 3, 0)));
+        Assert.Equal("Software 2D", PlaybackStatistics.BrowserBackendName(null, null));
+    }
+
     [Theory]
     [InlineData("ANGLE (Direct3D 11)", null)]
     [InlineData("OpenGL (WGL)", "Vulkan could not initialize.")]
