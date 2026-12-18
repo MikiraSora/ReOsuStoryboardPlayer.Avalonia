@@ -106,6 +106,8 @@ public partial class StoryboardPlayer : UserControl
         {
             case nameof(PlayerSetting.AntiAliasing):
             case nameof(PlayerSetting.FilterQuality):
+            case nameof(PlayerSetting.SyncToDisplay):
+            case nameof(PlayerSetting.PlaybackFrameRateLimit):
             case nameof(PlayerSetting.WideScreenOption):
                 RefreshFrame();
                 break;
@@ -132,11 +134,12 @@ public partial class StoryboardPlayer : UserControl
         };
         visual.SendHandlerMessage(new Playback(storyboardInstance?.Updater, storyboardInstance?.Resource, audioPlayer, wide,
             storyboardPlayerSetting?.FilterQuality ?? StoryboardFilterQuality.Low,
-            storyboardPlayerSetting?.AntiAliasing ?? false));
+            storyboardPlayerSetting?.AntiAliasing ?? false,
+            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit ?? 0));
     }
 
     private sealed record Playback(StoryboardUpdater Updater, StoryboardResource Resource, IAudioPlayer Audio,
-        bool Wide, StoryboardFilterQuality Quality, bool Antialias);
+        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int FrameRateLimit);
 
     private sealed class StoryboardVisual : CompositionCustomVisualHandler
     {
@@ -144,8 +147,12 @@ public partial class StoryboardPlayer : UserControl
         private readonly StoryboardSpriteRenderer renderer = new();
         private readonly StoryboardFrame frame = new();
         private Playback state;
+        private PlaybackFrameLimiter frameLimiter;
 #if DEBUG
         private readonly Stopwatch stopwatch = new();
+        private TimeSpan? fpsStart;
+        private int framesSinceStart;
+        private string fps = "--";
 #endif
 
         public override void OnMessage(object message)
@@ -162,10 +169,24 @@ public partial class StoryboardPlayer : UserControl
                 return;
             }
             state = (Playback)message;
+            frameLimiter = new PlaybackFrameLimiter(state.FrameRateLimit);
+#if DEBUG
+            fpsStart = null;
+            fps = "--";
+#endif
             Invalidate();
         }
 
-        public override void OnAnimationFrameUpdate() => Invalidate();
+        public override void OnAnimationFrameUpdate()
+        {
+            if (state?.Updater == null)
+                return;
+
+            if (frameLimiter.IsDue(CompositionNow) || state.Audio?.IsPlaying != true)
+                Invalidate();
+            else
+                RegisterForNextAnimationFrameUpdate();
+        }
 
         public override void OnRender(ImmediateDrawingContext drawingContext)
         {
@@ -194,7 +215,14 @@ public partial class StoryboardPlayer : UserControl
 #if DEBUG
             stopwatch.Restart();
 #endif
-            UpdateStoryboard();
+            // A repaint of the transport controls can also redraw this visual between frames.
+            if (frameLimiter.TryBeginFrame(CompositionNow))
+            {
+                UpdateStoryboard();
+#if DEBUG
+                RecordFrame(CompositionNow);
+#endif
+            }
 
 #if DEBUG
             var storyboardUpdateCostTime = stopwatch.Elapsed.TotalMilliseconds;
@@ -206,12 +234,11 @@ public partial class StoryboardPlayer : UserControl
 
 #if DEBUG
             var storyboardRenderCostTime = stopwatch.Elapsed.TotalMilliseconds;
-            var fps = 1000.0f / (storyboardRenderCostTime + storyboardUpdateCostTime);
 
             string[] lines =
             [
                 $"Bounds: {EffectiveSize}",
-                $"FPS/Update/Render: {(double.IsInfinity(fps) ? "--" : fps.ToString("F2"))}/{storyboardUpdateCostTime:F2}ms/{storyboardRenderCostTime:F2}ms",
+                $"FPS/Update/Render: {fps}/{storyboardUpdateCostTime:F2}ms/{storyboardRenderCostTime:F2}ms",
                 $"Rendering Objs: {storyboardUpdater.UpdatingStoryboardObjects.Count}",
                 $"Executing Cmds: {storyboardUpdater.UpdatingStoryboardObjects.Sum(x => x.ExecutedCommands.Count)}"
             ];
@@ -220,6 +247,20 @@ public partial class StoryboardPlayer : UserControl
         }
 
 #if DEBUG
+        private void RecordFrame(TimeSpan now)
+        {
+            if (fpsStart is { } start)
+            {
+                framesSinceStart++;
+                var elapsed = (now - start).TotalSeconds;
+                if (elapsed < 0.5)
+                    return;
+                fps = (framesSinceStart / elapsed).ToString("F2");
+            }
+            framesSinceStart = 0;
+            fpsStart = now;
+        }
+
         private readonly SKFont textFont = new(
             SKTypeface.FromFamilyName("Consolas", SKFontStyleWeight.Normal, SKFontStyleWidth.Normal,
                 SKFontStyleSlant.Upright)

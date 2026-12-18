@@ -159,6 +159,7 @@ public partial class HomePageViewModel : PageViewModelBase
 
         //switch to play page and never back~
         var playViewModel = await pageNavigationManager.SetPage<PlayPageViewModel>();
+        playViewModel.StoryboardPlayerSetting = StoryboardPlayerSetting;
         playViewModel.StoryboardInstance = instance;
         playViewModel.StoryboardPlayTime = 0;
         playViewModel.AudioPlayer = audio;

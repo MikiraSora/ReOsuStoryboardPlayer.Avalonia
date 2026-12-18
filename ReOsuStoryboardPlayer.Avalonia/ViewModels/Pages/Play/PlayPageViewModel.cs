@@ -5,7 +5,6 @@ using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Audio;
 using ReOsuStoryboardPlayer.Avalonia.Services.Dialog;
-using ReOsuStoryboardPlayer.Avalonia.Services.Persistences;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Avalonia.Services.Window;
 using ReOsuStoryboardPlayer.Avalonia.Utils.MethodExtensions;
@@ -21,7 +20,6 @@ public partial class PlayPageViewModel : PageViewModelBase
     private readonly IAudioManager audioManager;
     private readonly IDialogManager dialogManager;
     private readonly ILogger<PlayPageViewModel> logger;
-    private readonly IPersistence persistence;
     private readonly IStoryboardLoadDialog storyboardLoadDialog;
     private readonly IWindowManager windowManager;
 
@@ -43,19 +41,15 @@ public partial class PlayPageViewModel : PageViewModelBase
     public PlayPageViewModel(
         IDialogManager dialogManager,
         IStoryboardLoadDialog storyboardLoadDialog,
-        IPersistence persistence,
         ILogger<PlayPageViewModel> logger,
         IWindowManager windowManager,
         IAudioManager audioManager)
     {
         this.dialogManager = dialogManager;
         this.storyboardLoadDialog = storyboardLoadDialog;
-        this.persistence = persistence;
         this.logger = logger;
         this.windowManager = windowManager;
         this.audioManager = audioManager;
-
-        Initialize();
     }
 
     internal void RefreshPlaybackTime() => OnPropertyChanged(nameof(CurrentAudioTime));
@@ -63,12 +57,6 @@ public partial class PlayPageViewModel : PageViewModelBase
     public override string Title => "主页";
 
     public TimeSpan CurrentAudioTime => AudioPlayer?.CurrentTime ?? TimeSpan.Zero;
-
-    private async void Initialize()
-    {
-        StoryboardPlayerSetting =
-            await persistence.Load(StoryboardPlayerSetting.JsonTypeInfo);
-    }
 
     partial void OnStoryboardInstanceChanged(StoryboardInstance value)
     {

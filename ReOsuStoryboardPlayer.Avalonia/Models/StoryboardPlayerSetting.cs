@@ -32,6 +32,15 @@ public partial class StoryboardPlayerSetting : ObservableObject
     [ObservableProperty]
     public partial StoryboardFilterQuality FilterQuality { get; set; } = StoryboardFilterQuality.Low;
 
+    [ObservableProperty]
+    public partial bool SyncToDisplay { get; set; } = true;
+
+    [ObservableProperty]
+    public partial int PlaybackFrameRateLimit { get; set; }
+
+    // Avalonia already schedules animation frames at the platform's refresh cadence.
+    internal int EffectivePlaybackFrameRateLimit => SyncToDisplay ? 0 : PlaybackFrameRateLimit;
+
     /// <summary>
     ///     if beatmap's AudioLeadIn is zero, set DefaultAudioLeadInSeconds as well.
     /// </summary>
