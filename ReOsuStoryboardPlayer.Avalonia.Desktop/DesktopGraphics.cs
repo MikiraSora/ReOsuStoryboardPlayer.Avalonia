@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
 using Avalonia.OpenGL;
 using Avalonia.Skia;
@@ -52,6 +53,12 @@ internal sealed class DesktopGraphics : IGraphicsService
                 api = GraphicsApi.Vulkan;
             var check = GraphicsProbe.Run(api, preferred);
             canSwitchPresentMode = check.Passed && check.CanSwitchPresentMode;
+            if (check.Passed && check.Direct)
+                builder.AfterSetup(app =>
+                {
+                    if (app.Instance?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
+                        lifetime.Startup += (_, _) => VulkanWindowSurface.Install(lifetime.MainWindow, Presentation);
+                });
             version = check.Version;
             apiError = check.Error;
             // Do not start a second test when the home page opens after a crash or timeout.
@@ -150,7 +157,7 @@ internal sealed class DesktopGraphics : IGraphicsService
                 if (requested != null && requested.Id != id)
                     gpuError = $"{requested.Name} was not available at startup. Using {gpu}.";
                 var name = api == GraphicsApi.Vulkan ? $"Vulkan {version?.ToString(2)}" : Label(api);
-                status.TrySetResult(new GraphicsStatus(name, gpu, apiError, gpuError));
+                status.TrySetResult(new GraphicsStatus(name, gpu, apiError ?? Presentation.DirectError, gpuError));
             }
             catch (Exception e)
             {

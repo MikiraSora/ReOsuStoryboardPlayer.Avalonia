@@ -19,7 +19,9 @@ internal sealed unsafe partial class VulkanPresentation
     private ulong switchableSurface;
     private ulong checkedSwapchain;
 
-    internal bool CanSwitch { get; private set; }
+    internal bool CanSwitch { get; set; }
+    internal bool Direct { get; set; }
+    internal string DirectError { get; set; }
     internal VkResult? ImmediateError { get; private set; }
     internal bool ManualPlayback
     {

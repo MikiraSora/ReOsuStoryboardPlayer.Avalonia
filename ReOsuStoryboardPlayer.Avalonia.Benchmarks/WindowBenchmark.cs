@@ -45,7 +45,9 @@ internal static class WindowBenchmark
                         var services = app.RootServiceProvider;
                         var status = await services.GetRequiredService<IGraphicsService>().GetStatus()
                             .WaitAsync(TimeSpan.FromSeconds(8));
-                        Console.WriteLine($"Backend={status.Api} GPU={status.Gpu} {status.ApiError} {status.GpuError}");
+                        var presentation = services.GetRequiredService<Desktop.VulkanPresentation>();
+                        Console.WriteLine($"Backend={status.Api} GPU={status.Gpu} Direct={presentation.Direct} " +
+                                          $"{status.ApiError} {status.GpuError}");
                         foreach (var pair in args.Chunk(2))
                             await Measure(app, window, pair[0], int.Parse(pair[1]));
                         lifetime.Shutdown(0);

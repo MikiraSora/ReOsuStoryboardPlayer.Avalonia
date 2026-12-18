@@ -38,7 +38,9 @@ Choose a **Graphics API** in **Player Settings**. Changing the API or its GPU re
 
 **Automatic** prefers Vulkan and selects a compatible discrete GPU when available. A separate process queries the Vulkan loader and targets its highest API version between 1.1 and 1.4. This lets Skia resolve the core functions exposed by newer drivers while keeping support for older devices.
 
-The probe draws two frames in a small offscreen window. The main process uses the version that passed. If Avalonia rejects a version during setup, the probe can retry a lower version in a fresh process. All attempts share a four-second budget. A crash, timeout or failed draw ends probing immediately. When Vulkan is unavailable, the player tries native OpenGL (WGL), ANGLE, then software rendering. The FPS overlay shows the same **In use** API as the home page, including after a fallback.
+The probe draws four frames for Vulkan and two for other backends in a small offscreen window. The main process uses the version that passed. If Avalonia rejects a version during setup, the probe can retry a lower version in a fresh process. All attempts share a four-second budget. A crash, timeout or failed draw ends probing immediately. When Vulkan is unavailable, the player tries native OpenGL (WGL), ANGLE, then software rendering. The FPS overlay shows the same **In use** API as the home page, including after a fallback.
+
+When the probe succeeds on a compatible Win32 surface, Skia can draw directly into the Vulkan swapchain, saving a full-window copy per frame. This integration depends on Avalonia 12.2's Win32 surface API. Unsupported surfaces use Avalonia's standard Vulkan target. Set `REOSU_DISABLE_DIRECT_VULKAN=1` to test that path explicitly.
 
 Set `REOSU_DISABLE_VULKAN=1` to skip Vulkan for a driver issue or a benchmark comparison. Remove the variable to restore the saved selection. The player also probes devices when you first open a different API's GPU list. It does not recover a device lost during playback.
 

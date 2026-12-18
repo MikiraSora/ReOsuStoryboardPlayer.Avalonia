@@ -23,7 +23,7 @@ using SkiaSharp;
 namespace ReOsuStoryboardPlayer.Avalonia.Desktop;
 
 internal sealed record ProbeReport(GraphicsAdapter[] Devices, GraphicsAdapter Selected, string Error,
-    bool CanSwitchPresentMode = false);
+    bool CanSwitchPresentMode = false, bool Direct = false);
 
 [JsonSerializable(typeof(ProbeReport))]
 [JsonSerializable(typeof(GraphicsAdapter))]
@@ -41,6 +41,7 @@ internal sealed partial class GraphicsProbe
     internal GraphicsAdapter[] Devices { get; private set; } = [];
     internal GraphicsAdapter Selected { get; private set; }
     internal bool CanSwitchPresentMode { get; private set; }
+    internal bool Direct { get; private set; }
     internal string Error { get; private set; }
 
     internal static GraphicsProbe Run(GraphicsApi api, GraphicsAdapter preferred)
@@ -97,6 +98,7 @@ internal sealed partial class GraphicsProbe
                 Devices = report.Devices;
                 Selected = report.Selected;
                 CanSwitchPresentMode = report.CanSwitchPresentMode;
+                Direct = report.Direct;
                 // Keep the last rejection visible after a successful lower-version retry.
                 Error = report.Error ?? Error;
                 return code;
@@ -176,6 +178,8 @@ internal sealed partial class GraphicsProbe
                 Width = 96, Height = 96, Position = new PixelPoint(-16000, -16000),
                 WindowDecorations = WindowDecorations.None, ShowActivated = false, ShowInTaskbar = false
             };
+            if (presentation != null && Environment.GetEnvironmentVariable("REOSU_DISABLE_DIRECT_VULKAN") != "1")
+                VulkanWindowSurface.Install(window, presentation);
             window.Show();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             var handler = new ProbeVisual(timeout, api, adapters);
@@ -186,10 +190,11 @@ internal sealed partial class GraphicsProbe
             Dispatcher.UIThread.MainLoop(timeout.Token);
             window.Close();
             if (!handler.Ready)
-                throw new InvalidOperationException("The test window could not render two frames.");
+                throw new InvalidOperationException("The test window could not complete the rendering probe.");
             var warning = presentation?.ImmediateError is { } error
                 ? $"Immediate presentation failed ({error}). Using FIFO at the display refresh rate." : null;
-            report = new(adapters.Devices, adapters.Selected, warning, presentation?.CanSwitch == true);
+            report = new(adapters.Devices, adapters.Selected, warning ?? presentation?.DirectError,
+                presentation?.CanSwitch == true, presentation?.Direct == true);
             return version == null ? 0 : VulkanProbe.Success(version.Minor);
         }
         catch (Exception e)
@@ -226,9 +231,10 @@ internal sealed partial class GraphicsProbe
             if (lease.SkSurface?.Context?.Backend != (api == GraphicsApi.Vulkan ? GRBackend.Vulkan : GRBackend.OpenGL))
                 return;
             lease.SkCanvas.Clear(SKColors.Black);
-            if (++frames == 1)
+            var required = api == GraphicsApi.Vulkan ? 4 : 2;
+            if (++frames < required)
                 RegisterForNextAnimationFrameUpdate();
-            else if (frames == 2)
+            else if (frames == required)
             {
                 if (api == GraphicsApi.Vulkan)
                 {

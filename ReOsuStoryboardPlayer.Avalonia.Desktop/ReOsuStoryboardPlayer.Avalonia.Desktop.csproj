@@ -8,6 +8,9 @@
         <ApplicationManifest>app.manifest</ApplicationManifest>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsAotCompatible>true</IsAotCompatible>
+        <!-- The Vulkan window surface implements Avalonia 12.2's platform interfaces. -->
+        <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+        <IsPackable>false</IsPackable>
     </PropertyGroup>
 
 
