@@ -29,68 +29,60 @@ internal sealed class DesktopGraphics : IGraphicsService
 
     internal AppBuilder Configure(AppBuilder builder, StoryboardPlayerSetting settings)
     {
-        var api = settings.GraphicsApi;
-        GraphicsApi? rejected = null;
-        bool canSwitchPresentMode = false;
-        var preferred = api switch
-        {
-            GraphicsApi.Vulkan => settings.VulkanGpu,
-            GraphicsApi.Angle => settings.AngleGpu,
-            _ => null
-        };
-        if (Design.IsDesignMode)
-            api = GraphicsApi.OpenGL;
-        else if (api is GraphicsApi.Auto or GraphicsApi.Vulkan &&
-                 Environment.GetEnvironmentVariable("REOSU_DISABLE_VULKAN") == "1")
-        {
+        var api = Design.IsDesignMode ? GraphicsApi.OpenGL : settings.GraphicsApi;
+        var disableVulkan = api is GraphicsApi.Auto or GraphicsApi.Vulkan &&
+                            Environment.GetEnvironmentVariable("REOSU_DISABLE_VULKAN") == "1";
+        if (disableVulkan)
             apiError = "Vulkan was disabled by REOSU_DISABLE_VULKAN.";
-            api = GraphicsApi.OpenGL;
-            preferred = null;
-        }
-        else if (api != GraphicsApi.Software)
+        GraphicsProbe selected = null;
+        var order = WindowsGraphicsPolicy.Select(api, disableVulkan, candidate =>
         {
-            if (api == GraphicsApi.Auto)
-                api = GraphicsApi.Vulkan;
-            var check = GraphicsProbe.Run(api, preferred);
-            canSwitchPresentMode = check.Passed && check.CanSwitchPresentMode;
-            if (check.Passed && check.Direct)
-                builder.AfterSetup(app =>
-                {
-                    if (app.Instance?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
-                        lifetime.Startup += (_, _) => VulkanWindowSurface.Install(lifetime.MainWindow, Presentation);
-                });
-            version = check.Version;
-            apiError = check.Error;
-            // Do not start a second test when the home page opens after a crash or timeout.
-            devices[api] = Task.FromResult(new GraphicsDevices(check.Devices));
+            if (Design.IsDesignMode)
+                return true;
+            // GPU identifiers are specific to the explicitly selected API.
+            var preferred = candidate != api ? null : candidate switch
+            {
+                GraphicsApi.Vulkan => settings.VulkanGpu,
+                GraphicsApi.Angle => settings.AngleGpu,
+                _ => null
+            };
+            var check = GraphicsProbe.Run(candidate, preferred);
+            apiError = check.Error ?? apiError;
+            devices[candidate] = Task.FromResult(new GraphicsDevices(check.Devices, check.Passed ? null : check.Error));
             if (preferred != null && (!check.Passed || preferred.Id != check.Selected?.Id))
             {
                 gpuError = check.Passed
                     ? $"{preferred.Name} is unavailable. Using automatic GPU selection."
-                    : $"{preferred.Name} could not be used with {Label(api)}.";
+                    : $"{preferred.Name} could not be used with {Label(candidate)}.";
                 preferred = null;
             }
             if (!check.Passed)
-            {
-                rejected = api;
-                api = api == GraphicsApi.OpenGL ? GraphicsApi.Angle : GraphicsApi.OpenGL;
-            }
-        }
+                return false;
+            selected = check;
+            requested = preferred;
+            return true;
+        });
 
-        planned = api;
-        requested = preferred;
-        adapters = new GraphicsAdapters(preferred, canSwitchPresentMode ? Presentation : null);
-        Win32RenderingMode[] modes = api switch
-        {
-            GraphicsApi.Vulkan => [Win32RenderingMode.Vulkan, Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
-            GraphicsApi.Angle when rejected == GraphicsApi.OpenGL => [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
-            GraphicsApi.Angle => [Win32RenderingMode.AngleEgl, Win32RenderingMode.Wgl, Win32RenderingMode.Software],
-            GraphicsApi.OpenGL when rejected == GraphicsApi.Angle => [Win32RenderingMode.Wgl, Win32RenderingMode.Software],
-            GraphicsApi.OpenGL => [Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
-            _ => [Win32RenderingMode.Software]
-        };
-        return Configure(builder, modes, version, adapters);
+        planned = order[0];
+        version = selected?.Version;
+        if (selected?.Direct == true)
+            builder.AfterSetup(app =>
+            {
+                if (app.Instance?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
+                    lifetime.Startup += (_, _) => VulkanWindowSurface.Install(lifetime.MainWindow, Presentation);
+            });
+
+        adapters = new GraphicsAdapters(requested, selected?.CanSwitchPresentMode == true ? Presentation : null);
+        return Configure(builder, Array.ConvertAll(order, RenderingMode), version, adapters);
     }
+
+    internal static Win32RenderingMode RenderingMode(GraphicsApi api) => api switch
+    {
+        GraphicsApi.Vulkan => Win32RenderingMode.Vulkan,
+        GraphicsApi.Angle => Win32RenderingMode.AngleEgl,
+        GraphicsApi.OpenGL => Win32RenderingMode.Wgl,
+        _ => Win32RenderingMode.Software
+    };
 
     internal static AppBuilder Configure(AppBuilder builder, Win32RenderingMode[] modes, Version version,
         GraphicsAdapters adapters)

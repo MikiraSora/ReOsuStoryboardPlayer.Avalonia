@@ -154,12 +154,7 @@ internal sealed partial class GraphicsProbe
         Version version = null;
         try
         {
-            var mode = api switch
-            {
-                GraphicsApi.Vulkan => Win32RenderingMode.Vulkan,
-                GraphicsApi.Angle => Win32RenderingMode.AngleEgl,
-                _ => Win32RenderingMode.Wgl
-            };
+            var mode = DesktopGraphics.RenderingMode(api);
             if (api == GraphicsApi.Vulkan)
             {
                 if (EnumerateInstanceVersion(out var supported) != 0)
