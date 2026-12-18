@@ -52,11 +52,15 @@ public partial class PlayPageViewModel : PageViewModelBase
         this.audioManager = audioManager;
     }
 
-    internal void RefreshPlaybackTime() => OnPropertyChanged(nameof(CurrentAudioTime));
+    internal event Action PlaybackChanged;
 
     public override string Title => "主页";
 
-    public TimeSpan CurrentAudioTime => AudioPlayer?.CurrentTime ?? TimeSpan.Zero;
+    [ObservableProperty]
+    public partial TimeSpan CurrentAudioTime { get; private set; }
+
+    // Both the clock and the progress bar use the same sample of the audio clock.
+    internal void RefreshPlaybackTime() => CurrentAudioTime = AudioPlayer?.CurrentTime ?? TimeSpan.Zero;
 
     partial void OnStoryboardInstanceChanged(StoryboardInstance value)
     {
@@ -69,7 +73,7 @@ public partial class PlayPageViewModel : PageViewModelBase
             oldValue.PropertyChanged -= OnAudioPlayerPropertyChanged;
         if (newValue != null)
             newValue.PropertyChanged += OnAudioPlayerPropertyChanged;
-        RefreshPlaybackTime();
+        PlaybackChanged?.Invoke();
     }
 
     private void OnAudioPlayerPropertyChanged(object sender, PropertyChangedEventArgs e)
@@ -78,7 +82,7 @@ public partial class PlayPageViewModel : PageViewModelBase
         {
             case nameof(IAudioPlayer.IsPlaying):
                 UpdateTitle();
-                RefreshPlaybackTime();
+                PlaybackChanged?.Invoke();
                 break;
         }
     }
@@ -183,7 +187,7 @@ public partial class PlayPageViewModel : PageViewModelBase
         if (!int.TryParse(millisecondsStr, out var time))
             return;
         AudioPlayer?.Seek(TimeSpan.FromMilliseconds(time), true);
-        RefreshPlaybackTime();
+        PlaybackChanged?.Invoke();
     }
 
     internal void SeekToProgress(double fraction)
@@ -193,6 +197,6 @@ public partial class PlayPageViewModel : PageViewModelBase
 
         var time = (audio.Duration + audio.LeadIn) * Math.Clamp(fraction, 0, 1) - audio.LeadIn;
         audio.Seek(time, true);
-        RefreshPlaybackTime();
+        PlaybackChanged?.Invoke();
     }
 }

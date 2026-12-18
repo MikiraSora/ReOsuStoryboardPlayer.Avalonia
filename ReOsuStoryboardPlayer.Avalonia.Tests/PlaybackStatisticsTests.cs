@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 using Xunit;
 
@@ -10,14 +11,16 @@ public class PlaybackStatisticsTests
     public void UsesElapsedFrameIntervalsAndAveragesCpuTimingsSeparately()
     {
         var stats = new PlaybackStatistics();
-        Assert.Null(stats.RecordFrame(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero));
-        Assert.Null(stats.RecordFrame(TimeSpan.FromMilliseconds(200),
-            TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(2)));
-        var result = stats.RecordFrame(TimeSpan.FromMilliseconds(500),
-            TimeSpan.FromMilliseconds(3), TimeSpan.FromMilliseconds(6));
+        Assert.Null(stats.RecordFrame(TimeSpan.Zero, 99, 99));
+        Assert.Null(stats.RecordFrame(TimeSpan.FromMilliseconds(200), 10, 20));
+        var result = stats.RecordFrame(TimeSpan.FromMilliseconds(500), 30, 60);
 
-        Assert.Equal(new PlaybackStatistics.Averages(4, 250, 2, 4), result);
-        var next = stats.RecordFrame(TimeSpan.FromMilliseconds(1500), TimeSpan.Zero, TimeSpan.Zero);
+        Assert.NotNull(result);
+        Assert.Equal(4, result.Value.Fps);
+        Assert.Equal(250, result.Value.FrameMs);
+        Assert.Equal(20_000d / Stopwatch.Frequency, result.Value.UpdateMs, 12);
+        Assert.Equal(40_000d / Stopwatch.Frequency, result.Value.DrawMs, 12);
+        var next = stats.RecordFrame(TimeSpan.FromMilliseconds(1500), 0, 0);
         Assert.Equal(new PlaybackStatistics.Averages(1, 1000, 0, 0), next);
     }
 
@@ -26,9 +29,9 @@ public class PlaybackStatisticsTests
     {
         var stats = new PlaybackStatistics();
         for (var i = 0; i < 2000; i++)
-            Assert.Null(stats.RecordFrame(TimeSpan.FromTicks(i * 2500), TimeSpan.Zero, TimeSpan.Zero));
+            Assert.Null(stats.RecordFrame(TimeSpan.FromTicks(i * 2500), 0, 0));
 
-        var result = stats.RecordFrame(TimeSpan.FromMilliseconds(500), TimeSpan.Zero, TimeSpan.Zero);
+        var result = stats.RecordFrame(TimeSpan.FromMilliseconds(500), 0, 0);
         Assert.Equal(new PlaybackStatistics.Averages(4000, 0.25, 0, 0), result);
     }
 }

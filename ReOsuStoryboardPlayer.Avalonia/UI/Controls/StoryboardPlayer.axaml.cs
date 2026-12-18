@@ -295,8 +295,7 @@ public partial class StoryboardPlayer : UserControl
                 return;
 
             var drawn = Stopwatch.GetTimestamp();
-            if (stats.RecordFrame(CompositionNow, Stopwatch.GetElapsedTime(start, updated),
-                    Stopwatch.GetElapsedTime(updated, drawn)) is not { } sample)
+            if (stats.RecordFrame(CompositionNow, updated - start, drawn - updated) is not { } sample)
                 return;
 
             var text = $"FPS  {sample.Fps:F1}    Avg frame  {sample.FrameMs:F2} ms\n" +

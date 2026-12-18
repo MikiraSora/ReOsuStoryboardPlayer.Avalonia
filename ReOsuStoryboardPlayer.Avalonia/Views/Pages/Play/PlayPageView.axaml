@@ -23,61 +23,53 @@
     <Interaction.Behaviors>
         <ExecuteCommandOnKeyDownBehavior Command="{Binding CancelFullScreenCommand}" Key="Escape" />
     </Interaction.Behaviors>
-    <Grid IsVisible="{Binding StoryboardInstance,Converter={x:Static ObjectConverters.IsNotNull}}">
+    <Panel IsVisible="{Binding StoryboardInstance,Converter={x:Static ObjectConverters.IsNotNull}}">
         <!-- 播放界面 -->
         <controls:StoryboardPlayer x:Name="Player" PlayerSetting="{Binding StoryboardPlayerSetting}"
                                    StoryboardInstance="{Binding StoryboardInstance}"
-                                   AudioPlayer="{Binding AudioPlayer}" />
-        <Grid Background="Transparent">
+                                   AudioPlayer="{Binding AudioPlayer}" Background="Transparent">
             <Interaction.Behaviors>
                 <PointerPressedTrigger>
                     <InvokeCommandAction Command="{Binding ShowOrHideControlPanelCommand}"
                                          PassEventArgsToCommand="True" />
                 </PointerPressedTrigger>
             </Interaction.Behaviors>
-        </Grid>
-        <Border IsVisible="{Binding IsControlPanelVisible}" ClipToBounds="True" CornerRadius="8"
-                Background="{DynamicResource AcrylicBackgroundFillColorDefaultBrush}"
-                BackdropEffectCache="Volatile"
+        </controls:StoryboardPlayer>
+        <Border x:Name="ControlPanel" IsVisible="{Binding IsControlPanelVisible}" CornerRadius="8"
+                Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
                 VerticalAlignment="Bottom" Margin="12,20" MaxWidth="700">
-            <Border.BackdropEffect>
-                <BlurEffect Radius="12" />
-            </Border.BackdropEffect>
+            <!-- Reuse the controls while the storyboard redraws underneath them. -->
+            <Border.CacheMode>
+                <BitmapCache SnapsToDevicePixels="True" />
+            </Border.CacheMode>
             <Grid Margin="14,10" RowDefinitions="Auto,Auto,Auto">
                 <!--Info-->
-                <Grid>
-                    <TextBlock FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
-                        <TextBlock.Text>
-                            <MultiBinding StringFormat="{}{0} - {1}[{2}]">
-                                <MultiBinding.Bindings>
-                                    <Binding Path="StoryboardInstance.StoryboardInfo.Artist" />
-                                    <Binding Path="StoryboardInstance.StoryboardInfo.Title" />
-                                    <Binding Path="StoryboardInstance.StoryboardInfo.DifficultyName" />
-                                </MultiBinding.Bindings>
-                            </MultiBinding>
-                        </TextBlock.Text>
-                    </TextBlock>
-                </Grid>
+                <TextBlock FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                           IsHitTestVisible="False">
+                    <TextBlock.Text>
+                        <MultiBinding StringFormat="{}{0} - {1}[{2}]">
+                            <Binding Path="StoryboardInstance.StoryboardInfo.Artist" />
+                            <Binding Path="StoryboardInstance.StoryboardInfo.Title" />
+                            <Binding Path="StoryboardInstance.StoryboardInfo.DifficultyName" />
+                        </MultiBinding>
+                    </TextBlock.Text>
+                </TextBlock>
                 <!--Control Buttons-->
                 <FlexPanel Grid.Row="1" Wrap="Wrap" AlignItems="Center" JustifyContent="SpaceBetween"
                            ColumnSpacing="6" RowSpacing="4">
                     <StackPanel Orientation="Horizontal">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <ic:SymbolIcon Width="20" Height="20" IconVariant="Filled"
-                                           Symbol="{Binding AudioPlayer.IsPlaying, Converter={x:Static converters:PlaybackConverters.StatusIcon}, FallbackValue=RecordStop}"
-                                           Foreground="{Binding #statusText.Foreground}" />
-                            <TextBlock x:Name="statusText" VerticalAlignment="Center"
-                                       Text="{Binding AudioPlayer.IsPlaying, Converter={x:Static converters:PlaybackConverters.StatusText}, FallbackValue='Not loaded'}"
-                                       Foreground="{Binding AudioPlayer.IsPlaying, Converter={x:Static converters:PlaybackConverters.StatusBrush}, FallbackValue=PaleVioletRed}" />
-                        </StackPanel>
+                        <ic:SymbolIcon Width="20" Height="20" IconVariant="Filled" IsHitTestVisible="False"
+                                       Symbol="{Binding AudioPlayer.IsPlaying, Converter={x:Static converters:PlaybackConverters.StatusIcon}, FallbackValue=RecordStop}"
+                                       Foreground="{Binding #statusText.Foreground}" />
+                        <TextBlock x:Name="statusText" VerticalAlignment="Center" Margin="6,0,17,0" IsHitTestVisible="False"
+                                   Text="{Binding AudioPlayer.IsPlaying, Converter={x:Static converters:PlaybackConverters.StatusText}, FallbackValue='Not loaded'}"
+                                   Foreground="{Binding AudioPlayer.IsPlaying, Converter={x:Static converters:PlaybackConverters.StatusBrush}, FallbackValue=PaleVioletRed}" />
 
-                        <Border Width="1" Height="20" Margin="8,0" />
-
-                        <TextBlock VerticalAlignment="Center"
+                        <TextBlock VerticalAlignment="Center" IsHitTestVisible="False"
                                    FontFamily="Courier New"
                                    Text="{Binding CurrentAudioTime,Converter={StaticResource TimeSpanToStringValueConverter}}" />
-                        <TextBlock VerticalAlignment="Center" Margin="5,0" Text="/" />
-                        <TextBlock VerticalAlignment="Center"
+                        <TextBlock VerticalAlignment="Center" Margin="5,0" Text="/" IsHitTestVisible="False" />
+                        <TextBlock VerticalAlignment="Center" IsHitTestVisible="False"
                                    FontFamily="Courier New"
                                    Text="{Binding AudioPlayer.Duration,Converter={StaticResource TimeSpanToStringValueConverter}}" />
 
@@ -156,5 +148,5 @@
                 </Border>
             </Grid>
         </Border>
-    </Grid>
+    </Panel>
 </pages:PageViewBase>

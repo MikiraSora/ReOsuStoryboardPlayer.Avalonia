@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -9,16 +8,19 @@ namespace ReOsuStoryboardPlayer.Avalonia.Views.Pages.Play;
 
 public partial class PlayPageView : PageViewBase
 {
-    private readonly DispatcherTimer transportTimer = new() { Interval = TimeSpan.FromSeconds(1d / 60) };
+    // Keep control updates independent of the compositor, including uncapped playback.
+    private readonly DispatcherTimer transportTimer = new() { Interval = TimeSpan.FromSeconds(1d / 30) };
     private PlayPageViewModel activePlayer;
-    private Action<TimeSpan> nextFrame;
-    private bool framePending;
-    private bool playing;
 
     public PlayPageView()
     {
         InitializeComponent();
         transportTimer.Tick += (_, _) => activePlayer?.RefreshPlaybackTime();
+        ControlPanel.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == IsVisibleProperty)
+                UpdateTransport();
+        };
         Loaded += (_, _) => UpdateFrameSource();
         Unloaded += (_, _) => UpdateFrameSource();
         PropertyChanged += (_, args) =>
@@ -45,39 +47,22 @@ public partial class PlayPageView : PageViewBase
             return;
 
         if (activePlayer != null)
-            activePlayer.PropertyChanged -= OnPlaybackChanged;
+            activePlayer.PlaybackChanged -= OnPlaybackChanged;
 
         activePlayer = model;
         transportTimer.Stop();
-        playing = false;
-        framePending = false;
-        nextFrame = null;
         if (model == null)
         {
             Player.Suspend();
             return;
         }
 
-        // A queued frame may outlive the page or its previous Android activity.
-        Action<TimeSpan> tick = null;
-        tick = _ =>
-        {
-            if (nextFrame != tick)
-                return;
-
-            framePending = false;
-            model.RefreshPlaybackTime();
-        };
-        nextFrame = tick;
-        model.PropertyChanged += OnPlaybackChanged;
-        model.RefreshPlaybackTime();
+        model.PlaybackChanged += OnPlaybackChanged;
+        RefreshFrame();
     }
 
-    private void OnPlaybackChanged(object sender, PropertyChangedEventArgs args)
+    private void OnPlaybackChanged()
     {
-        if (args.PropertyName is not (nameof(PlayPageViewModel.CurrentAudioTime) or nameof(PlayPageViewModel.IsControlPanelVisible)))
-            return;
-
         if (Dispatcher.CheckAccess())
             RefreshFrame();
         else
@@ -89,20 +74,15 @@ public partial class PlayPageView : PageViewBase
         if (activePlayer == null)
             return;
 
-        // The compositor drives playback. The UI only needs ticks for visible transport controls.
-        var isPlaying = activePlayer.AudioPlayer?.IsPlaying == true;
-        if (!playing || !isPlaying)
-            Player.RefreshFrame();
-        playing = isPlaying;
-        var showProgress = playing && activePlayer.IsControlPanelVisible;
-        // Don't run progress bindings thousands of times per second when the render loop is unlocked.
-        var limit = activePlayer.StoryboardPlayerSetting?.EffectivePlaybackFrameRateLimit;
-        transportTimer.IsEnabled = showProgress && (OperatingSystem.IsWindows() && limit is 0 or > 60 ||
-                                                    OperatingSystem.IsBrowser() && limit == 0);
-        if (showProgress && !transportTimer.IsEnabled && !framePending && TopLevel.GetTopLevel(this) is { } root)
-        {
-            framePending = true;
-            root.RequestAnimationFrame(nextFrame);
-        }
+        Player.RefreshFrame();
+        UpdateTransport();
+    }
+
+    private void UpdateTransport()
+    {
+        var visible = activePlayer != null && ControlPanel.IsVisible;
+        transportTimer.IsEnabled = visible && activePlayer.AudioPlayer?.IsPlaying == true;
+        if (visible)
+            activePlayer.RefreshPlaybackTime();
     }
 }
