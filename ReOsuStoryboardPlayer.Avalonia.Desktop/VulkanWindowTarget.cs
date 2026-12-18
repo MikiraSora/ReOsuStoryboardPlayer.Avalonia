@@ -29,22 +29,14 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
     private bool immediate;
     private bool invalid;
     private Image[] images = [];
-    private FrameSlot[] frames = [];
+    private VkFence available;
+    private VkFence[] frames = [];
     private int slot;
     private uint index;
-
-    // Wait only before recycling a slot. The presentation engine can keep
-    // using an image after the fence fires, so Ready stays on Image.
-    private struct FrameSlot
-    {
-        public VkSemaphore Acquired;
-        public VkFence Finished;
-    }
 
     private struct Image
     {
         public VkImage Handle;
-        public VkCommandBuffer Begin;
         public VkCommandBuffer End;
         // A present wait semaphore is reusable only once this image is acquired again.
         public VkSemaphore Ready;
@@ -153,26 +145,22 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         var handles = new VkImage[count];
         Check(device.vkGetSwapchainImagesKHR(swapchain, handles));
         Check(device.vkCreateCommandPool(family, out pool));
-        frames = new FrameSlot[count >= 3 ? 2 : 1];
+        Check(device.vkCreateFence(default(VkFenceCreateFlags), out available));
+        frames = new VkFence[count >= 3 ? 2 : 1];
         for (var i = 0; i < frames.Length; i++)
-        {
-            Check(device.vkCreateSemaphore(out frames[i].Acquired));
-            Check(device.vkCreateFence(VkFenceCreateFlags.Signaled, out frames[i].Finished));
-        }
+            Check(device.vkCreateFence(VkFenceCreateFlags.Signaled, out frames[i]));
         images = new Image[count];
         for (var i = 0; i < images.Length; i++)
         {
             ref var image = ref images[i];
             image.Handle = handles[i];
             Check(device.vkCreateSemaphore(out image.Ready));
-            image.Begin = RecordBarrier(image.Handle, true);
-            image.End = RecordBarrier(image.Handle, false);
+            image.End = RecordPresentBarrier(image.Handle);
         }
         presentation.CanSwitch = canSwitch;
     }
 
-    // Both layout transitions are identical every time the same image returns.
-    private VkCommandBuffer RecordBarrier(VkImage image, bool begin)
+    private VkCommandBuffer RecordPresentBarrier(VkImage image)
     {
         var allocation = new VkCommandBufferAllocateInfo
         {
@@ -181,21 +169,19 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         };
         VkCommandBuffer cmd;
         Check(device.vkAllocateCommandBuffers(&allocation, &cmd));
-        // Reacquisition can return an image index before the semaphore signals.
-        Check(device.vkBeginCommandBuffer(cmd, VkCommandBufferUsageFlags.SimultaneousUse));
+        Check(device.vkBeginCommandBuffer(cmd, default(VkCommandBufferUsageFlags)));
         var barrier = new VkImageMemoryBarrier
         {
             sType = VkStructureType.ImageMemoryBarrier,
             image = image,
             subresourceRange = new VkImageSubresourceRange(VkImageAspectFlags.Color, 0, 1, 0, 1),
             srcQueueFamilyIndex = uint.MaxValue, dstQueueFamilyIndex = uint.MaxValue,
-            oldLayout = begin ? VkImageLayout.Undefined : VkImageLayout.ColorAttachmentOptimal,
-            newLayout = begin ? VkImageLayout.ColorAttachmentOptimal : VkImageLayout.PresentSrcKHR,
-            srcAccessMask = begin ? 0 : VkAccessFlags.ColorAttachmentWrite,
-            dstAccessMask = begin ? VkAccessFlags.ColorAttachmentWrite | VkAccessFlags.ColorAttachmentRead : 0
+            oldLayout = VkImageLayout.ColorAttachmentOptimal,
+            newLayout = VkImageLayout.PresentSrcKHR,
+            srcAccessMask = VkAccessFlags.ColorAttachmentWrite
         };
         device.vkCmdPipelineBarrier(cmd, VkPipelineStageFlags.ColorAttachmentOutput,
-            begin ? VkPipelineStageFlags.ColorAttachmentOutput : VkPipelineStageFlags.BottomOfPipe,
+            VkPipelineStageFlags.BottomOfPipe,
             0, 0, null, 0, null, 1, &barrier);
         Check(device.vkEndCommandBuffer(cmd));
         return cmd;
@@ -210,21 +196,14 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         var current = context.EnsureCurrent();
         try
         {
-            ref var frame = ref frames[slot];
-            Check(device.vkWaitForFences(frame.Finished, true, ulong.MaxValue));
-            var result = device.vkAcquireNextImageKHR(swapchain, ulong.MaxValue, frame.Acquired, default, out index);
+            Check(device.vkWaitForFences(frames[slot], true, ulong.MaxValue));
+            var result = device.vkAcquireNextImageKHR(swapchain, ulong.MaxValue, default, available, out index);
             if (Lost(result))
                 throw new RenderTargetCorruptedException();
-            var wait = frame.Acquired;
-            var stage = VkPipelineStageFlags.ColorAttachmentOutput;
-            var cmd = images[index].Begin;
-            var submit = new VkSubmitInfo
-            {
-                sType = VkStructureType.SubmitInfo,
-                waitSemaphoreCount = 1, pWaitSemaphores = &wait, pWaitDstStageMask = &stage,
-                commandBufferCount = 1, pCommandBuffers = &cmd
-            };
-            Check(device.vkQueueSubmit(queue, 1, &submit, default));
+            // Hand the acquired image to Skia with discarded contents. Its
+            // first render pass includes the initial layout transition.
+            Check(device.vkWaitForFences(available, true, ulong.MaxValue));
+            Check(device.vkResetFences(available));
             session.Current = current;
             return session;
         }
@@ -244,7 +223,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
             sType = VkStructureType.SubmitInfo, commandBufferCount = 1, pCommandBuffers = &cmd,
             signalSemaphoreCount = 1, pSignalSemaphores = &ready
         };
-        var finished = frames[slot].Finished;
+        var finished = frames[slot];
         Check(device.vkResetFences(finished));
         Check(device.vkQueueSubmit(queue, 1, &submit, finished));
         Lost(device.vkQueuePresentKHR(queue, ready, swapchain, index));
@@ -275,11 +254,9 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         foreach (var image in images)
             if (image.Ready.Handle != 0)
                 device.vkDestroySemaphore(image.Ready);
+        if (available.Handle != 0) device.vkDestroyFence(available);
         foreach (var frame in frames)
-        {
-            if (frame.Finished.Handle != 0) device.vkDestroyFence(frame.Finished);
-            if (frame.Acquired.Handle != 0) device.vkDestroySemaphore(frame.Acquired);
-        }
+            if (frame.Handle != 0) device.vkDestroyFence(frame);
         if (pool.Handle != 0) device.vkDestroyCommandPool(pool);
         if (swapchain.Handle != 0) device.vkDestroySwapchainKHR(swapchain);
         if (surface.Handle != 0) instance.vkDestroySurfaceKHR(surface);
@@ -296,7 +273,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         public VulkanImageInfo ImageInfo => new()
         {
             Format = (uint)target.format, PixelSize = Size, Handle = target.images[target.index].Handle,
-            Layout = (uint)VkImageLayout.ColorAttachmentOptimal, Tiling = (uint)VkImageTiling.Optimal,
+            Layout = (uint)VkImageLayout.Undefined, Tiling = (uint)VkImageTiling.Optimal,
             UsageFlags = (uint)Usage, LevelCount = 1, SampleCount = 1
         };
 
