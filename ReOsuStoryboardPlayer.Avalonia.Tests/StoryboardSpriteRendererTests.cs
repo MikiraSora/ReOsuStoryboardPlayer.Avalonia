@@ -333,7 +333,7 @@ public class StoryboardSpriteRendererTests
         var clip = SKRect.Create(16, 4);
         renderer.Draw(canvas, sprites, resources, StoryboardFilterQuality.Low, false, clip);
         Assert.Equal(2049, renderer.SpritesDrawn);
-        Assert.Equal(SkiaBatch.IsSupported ? 2 : 9, renderer.MeshCalls);
+        Assert.Equal(SkiaBatch.IsSupported(GRBackend.Vulkan) ? 2 : 9, renderer.MeshCalls);
         Assert.Equal(SKColors.Blue, bitmap.GetPixel(12, 2));
 
         canvas.Clear(SKColors.Black);

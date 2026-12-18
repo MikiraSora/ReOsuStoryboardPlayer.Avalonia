@@ -53,7 +53,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         Backend = backend;
         // Skia reports both WGL and ANGLE as OpenGL. Keep WebGL and mobile GL on their existing path.
         batchMixedTransforms = backend == GRBackend.Vulkan || (isWindows && backend == GRBackend.OpenGL);
-        counted = useCountedBatches && SkiaBatch.IsSupported;
+        counted = useCountedBatches && SkiaBatch.IsSupported(backend);
         mesh = new SpriteMesh(batchMixedTransforms && counted ? 2048 : 256);
         capacity = counted ? 4096 : 1024;
         batch = new Buffer(capacity);

@@ -9,9 +9,11 @@ namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 // count-taking entry points in the same libSkiaSharp for partial batches.
 internal static unsafe partial class SkiaBatch
 {
-    // The desktop package ships these exports with SkiaSharp 4.159. The
-    // browser and other platforms use the public managed overloads instead.
-    internal static bool IsSupported => OperatingSystem.IsWindows() && Environment.Is64BitProcess;
+    // SkiaSharp 4.159 links the same C entry points into the browser's WASM
+    // module. Keep browser software rendering on the public array overloads.
+    internal static bool IsSupported(GRBackend? backend) =>
+        (OperatingSystem.IsWindows() && Environment.Is64BitProcess) ||
+        (OperatingSystem.IsBrowser() && backend == GRBackend.OpenGL);
 
     internal static void DrawAtlas(SKCanvas canvas, SKImage image, SKRotationScaleMatrix[] transforms,
         SKRect[] sources, SKColor[] colors, int count, SKSamplingOptions sampling, SKPaint paint)
