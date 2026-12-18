@@ -25,6 +25,8 @@ namespace ReOsuStoryboardPlayer.Avalonia.Desktop.ServiceImplement.Audio.AudioPla
         private Stream stream;
         private IRandomAccessStream randomAccessStream;
 
+        partial void OnVolumeChanged(float value) => mediaPlayer.Volume = value;
+
         public WinRTMediaPlayer(Stream stream)
         {
             mediaPlayer = new();
