@@ -3,6 +3,7 @@ using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 using ReOsuStoryboardPlayer.Core.Base;
+using ReOsuStoryboardPlayer.Core.Kernel;
 using ReOsuStoryboardPlayer.Core.PrimitiveValue;
 using SkiaSharp;
 using Xunit;
@@ -26,6 +27,9 @@ public class StoryboardSpriteRendererTests
         Color = new ByteVec4(tint.Red, tint.Green, tint.Blue, tint.Alpha),
         IsAdditive = additive
     };
+
+    private static StoryboardSprite[] Evaluate(List<StoryboardObject> sprites)
+        => sprites.ConvertAll(static sprite => new StoryboardSprite(sprite)).ToArray();
 
     [Fact]
     public void BatchesPreserveOrderTintBlendAndFallbackTransforms()
@@ -57,7 +61,7 @@ public class StoryboardSpriteRendererTests
         using var canvas = new SKCanvas(bitmap);
         using var renderer = new StoryboardSpriteRenderer();
         canvas.Clear(SKColors.Black);
-        renderer.Draw(canvas, objects, resources, StoryboardFilterQuality.Low, false, SKRect.Create(18, 4));
+        renderer.Draw(canvas, Evaluate(objects), resources, StoryboardFilterQuality.Low, false, SKRect.Create(18, 4));
 
         Assert.Equal(SKColors.Magenta, bitmap.GetPixel(2, 2));
         Assert.Equal(SKColors.Lime, bitmap.GetPixel(6, 2));
@@ -81,7 +85,7 @@ public class StoryboardSpriteRendererTests
         using var renderer = new StoryboardSpriteRenderer();
         var clip = SKRect.Create(16, 5);
         canvas.Clear(SKColors.Black);
-        renderer.Draw(canvas, [Sprite("white", 2, SKColors.Red), Sprite("blue", 2, SKColors.White)],
+        renderer.Draw(canvas, Evaluate([Sprite("white", 2, SKColors.Red), Sprite("blue", 2, SKColors.White)]),
             resources, StoryboardFilterQuality.Low, false, clip);
         Assert.Equal(1, renderer.AtlasCalls);
         Assert.Equal(SKColors.Blue, bitmap.GetPixel(2, 2));
@@ -92,7 +96,7 @@ public class StoryboardSpriteRendererTests
         var flipped = Sprite("blue", 12, SKColors.White);
         flipped.IsHorizonFlip = true;
         flipped.OriginOffset = new HalfVector(0.5f, 0);
-        renderer.Draw(canvas, [wide, translucent, Sprite("white", 7, SKColors.Blue, true), flipped],
+        renderer.Draw(canvas, Evaluate([wide, translucent, Sprite("white", 7, SKColors.Blue, true), flipped]),
             resources, StoryboardFilterQuality.Low, false, clip);
         Assert.True(renderer.MeshCalls > 0);
         Assert.Equal(SKColors.Red, bitmap.GetPixel(4, 2));
@@ -124,11 +128,11 @@ public class StoryboardSpriteRendererTests
         last.Scale = new Vector(2, 1);
         objects.Add(wide);
         objects.Add(last);
-        renderer.Draw(canvas, objects, resources, StoryboardFilterQuality.Low, false, SKRect.Create(16, 4));
+        renderer.Draw(canvas, Evaluate(objects), resources, StoryboardFilterQuality.Low, false, SKRect.Create(16, 4));
         objects.RemoveAt(1025);
         objects.RemoveRange(1000, 24);
         canvas.Clear(SKColors.Black);
-        renderer.Draw(canvas, objects, resources, StoryboardFilterQuality.Low, false, SKRect.Create(16, 4));
+        renderer.Draw(canvas, Evaluate(objects), resources, StoryboardFilterQuality.Low, false, SKRect.Create(16, 4));
         Assert.Equal(SKColors.Red, bitmap.GetPixel(2, 2));
         Assert.Equal(SKColors.Black, bitmap.GetPixel(6, 2));
         Assert.Equal(SKColors.Blue, bitmap.GetPixel(10, 2));
@@ -155,7 +159,7 @@ public class StoryboardSpriteRendererTests
         using var canvas = new SKCanvas(bitmap);
         using var renderer = new StoryboardSpriteRenderer();
         canvas.Clear(SKColors.Black);
-        renderer.Draw(canvas, [first, second], resources, quality, antialias, SKRect.Create(16, 4));
+        renderer.Draw(canvas, Evaluate([first, second]), resources, quality, antialias, SKRect.Create(16, 4));
         for (var x = 0; x < bitmap.Width; x++)
             Assert.Equal(x < 8 ? SKColors.Red : SKColors.Blue, bitmap.GetPixel(x, 2));
     }

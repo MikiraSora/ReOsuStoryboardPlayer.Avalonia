@@ -1,9 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Numerics;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
-using ReOsuStoryboardPlayer.Core.Base;
+using ReOsuStoryboardPlayer.Core.Kernel;
 using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
@@ -38,7 +37,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     public int ImageCalls { get; private set; }
     public int SpritesDrawn { get; private set; }
 
-    public void DrawFrame(SKCanvas canvas, List<StoryboardObject> objects, StoryboardResource resources,
+    public void DrawFrame(SKCanvas canvas, ReadOnlySpan<StoryboardSprite> objects, StoryboardResource resources,
         StoryboardFilterQuality quality, bool antialias, bool wide, float screenWidth, float screenHeight)
     {
         var storyboardWidth = wide ? 854f : 640f;
@@ -69,7 +68,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         }
     }
 
-    public void Draw(SKCanvas canvas, List<StoryboardObject> objects, StoryboardResource resources,
+    public void Draw(SKCanvas canvas, ReadOnlySpan<StoryboardSprite> objects, StoryboardResource resources,
         StoryboardFilterQuality quality, bool antialias, SKRect clip)
     {
         AtlasCalls = MeshCalls = ImageCalls = SpritesDrawn = 0;
@@ -86,7 +85,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         var additive = false;
         var count = 0;
 
-        foreach (var obj in objects)
+        foreach (ref readonly var obj in objects)
         {
             if (obj.Color.W == 0 || obj.Scale.X == 0 || obj.Scale.Y == 0)
                 continue;
@@ -129,8 +128,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 }
                 if (useMesh)
                 {
-                    var left = obj.Postion.X + ox * sx;
-                    var top = obj.Postion.Y + oy * sy;
+                    var left = obj.Position.X + ox * sx;
+                    var top = obj.Position.Y + oy * sy;
                     var right = left + source.Width * sx;
                     var bottom = top + source.Height * sy;
                     if (Math.Min(left, right) >= clip.Right || Math.Max(left, right) <= clip.Left ||
@@ -162,8 +161,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 additive = obj.IsAdditive;
             }
 
-            var x = obj.Postion.X;
-            var y = obj.Postion.Y;
+            var x = obj.Position.X;
+            var y = obj.Position.Y;
             var cos = sx;
             var sin = 0f;
             if (obj.Rotate == 0)
@@ -231,7 +230,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             SKBlendMode.Modulate, sampling, atlasPaint);
     }
 
-    private void DrawImage(SKCanvas canvas, SKImage image, StoryboardObject obj, SKSamplingOptions sampling,
+    private void DrawImage(SKCanvas canvas, SKImage image, in StoryboardSprite obj, SKSamplingOptions sampling,
         SKColor color, float ox, float oy, float sx, float sy)
     {
         imagePaint.BlendMode = obj.IsAdditive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
@@ -246,7 +245,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         canvas.Save();
         try
         {
-            canvas.Translate(obj.Postion.X, obj.Postion.Y);
+            canvas.Translate(obj.Position.X, obj.Position.Y);
             canvas.RotateRadians(obj.Rotate);
             canvas.Scale(sx, sy);
             canvas.DrawImage(image, ox, oy, sampling, imagePaint);

@@ -142,6 +142,7 @@ public partial class StoryboardPlayer : UserControl
     {
         public static readonly object Detach = new();
         private readonly StoryboardSpriteRenderer renderer = new();
+        private readonly StoryboardFrame frame = new();
         private Playback state;
 #if DEBUG
         private readonly Stopwatch stopwatch = new();
@@ -183,7 +184,7 @@ public partial class StoryboardPlayer : UserControl
         private void UpdateStoryboard()
         {
             var curTime = (float) (state.Audio?.CurrentTime.TotalMilliseconds ?? 0);
-            state.Updater.Update(curTime);
+            state.Updater.Update(curTime, frame);
         }
 
         private void DrawStoryboards(SKCanvas canvas)
@@ -200,7 +201,7 @@ public partial class StoryboardPlayer : UserControl
             stopwatch.Restart();
 #endif
 
-            renderer.DrawFrame(canvas, storyboardUpdater.UpdatingStoryboardObjects, state.Resource,
+            renderer.DrawFrame(canvas, frame.Sprites, state.Resource,
                 state.Quality, state.Antialias, state.Wide, (float)EffectiveSize.X, (float)EffectiveSize.Y);
 
 #if DEBUG

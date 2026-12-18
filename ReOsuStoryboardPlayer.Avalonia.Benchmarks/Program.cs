@@ -12,6 +12,7 @@ using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 using ReOsuStoryboardPlayer.Avalonia.Utils.SimpleFileSystem.Impl.AvaloniaStorageProvider;
 using ReOsuStoryboardPlayer.Core.Base;
+using ReOsuStoryboardPlayer.Core.Kernel;
 using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Benchmarks;
@@ -21,18 +22,15 @@ internal static class Program
     private const int Rate = 60;
     private const int Width = 1920, Height = 1009;
     private readonly record struct Frame(double Time, int Active, int Drawn, int Atlas, int Mesh, int Images,
-        double Update, double Draw, double Submit, long Bytes)
-    {
-        public double Total => Update + Draw + Submit;
-    }
+        double Update, double Draw, double Submit, long Bytes, double Wait, double Total);
 
     [STAThread]
     public static int Main(string[] args)
     {
-        var syncSeconds = args is [_, _, "--sync-seconds"];
-        if ((!syncSeconds && args.Length != 2) || !Directory.Exists(args[0]))
+        if (args.Length < 2 || !Directory.Exists(args[0]) ||
+            args.Skip(2).Any(arg => arg is not ("--serial" or "--sync-seconds")))
         {
-            Console.Error.WriteLine("Usage: Benchmarks <beatmap directory> <output.csv> [--sync-seconds]");
+            Console.Error.WriteLine("Usage: Benchmarks <beatmap directory> <output.csv> [--serial] [--sync-seconds]");
             return 2;
         }
 
@@ -46,7 +44,8 @@ internal static class Program
                 {
                     try
                     {
-                        await Run((App)Application.Current, args[0], args[1], syncSeconds);
+                        await Run((App)Application.Current, args[0], args[1],
+                            args.Contains("--serial"), args.Contains("--sync-seconds"));
                         lifetime.Shutdown(0);
                     }
                     catch (Exception e)
@@ -59,7 +58,7 @@ internal static class Program
         });
     }
 
-    private static async Task Run(App app, string input, string output, bool syncSeconds)
+    private static async Task Run(App app, string input, string output, bool serial, bool syncSeconds)
     {
         var start = Stopwatch.GetTimestamp();
         var services = app.RootServiceProvider;
@@ -92,7 +91,7 @@ internal static class Program
                 {
                     if (lease.SkSurface?.Context is not GRContext gpu)
                         throw new InvalidOperationException("GPU rendering is required.");
-                    measured = Render(sb, gpu, samples, syncSeconds, start);
+                    measured = Render(sb, gpu, samples, serial, syncSeconds, start);
                 }
                 result.SetResult(measured);
             }
@@ -111,43 +110,50 @@ internal static class Program
         var sorted = frames.Select(f => f.Total).Order().ToArray();
         Console.WriteLine($"P95Ms={sorted[(int)Math.Ceiling(0.95 * samples) - 1]:F3} P99Ms={sorted[(int)Math.Ceiling(0.99 * samples) - 1]:F3}");
         foreach (var s in frames.Chunk(Rate).OrderByDescending(chunk => chunk.Sum(f => f.Total)).Take(10))
-            Console.WriteLine($"AtSec={s[0].Time / 1000:F0} TotalMs={s.Sum(f => f.Total):F2} UpdateMs={s.Sum(f => f.Update):F2} DrawMs={s.Sum(f => f.Draw):F2} SubmitMs={s.Sum(f => f.Submit):F2}");
+            Console.WriteLine($"AtSec={s[0].Time / 1000:F0} TotalMs={s.Sum(f => f.Total):F2} WaitMs={s.Sum(f => f.Wait):F2} UpdateMs={s.Sum(f => f.Update):F2} DrawMs={s.Sum(f => f.Draw):F2} SubmitMs={s.Sum(f => f.Submit):F2}");
 
         using var writer = File.CreateText(output);
-        writer.WriteLine("frame,time_ms,active,drawn,atlas_calls,image_calls,update_ms,draw_ms,submit_ms,total_ms,thread_bytes,mesh_calls");
+        writer.WriteLine("frame,time_ms,active,drawn,atlas_calls,image_calls,update_ms,draw_ms,submit_ms,total_ms,thread_bytes,mesh_calls,wait_ms");
         for (var i = 0; i < frames.Length; i++)
         {
             var f = frames[i];
-            writer.WriteLine($"{i},{f.Time:F6},{f.Active},{f.Drawn},{f.Atlas},{f.Images},{f.Update:F6},{f.Draw:F6},{f.Submit:F6},{f.Total:F6},{f.Bytes},{f.Mesh}");
+            writer.WriteLine($"{i},{f.Time:F6},{f.Active},{f.Drawn},{f.Atlas},{f.Images},{f.Update:F6},{f.Draw:F6},{f.Submit:F6},{f.Total:F6},{f.Bytes},{f.Mesh},{f.Wait:F6}");
         }
     }
 
-    private static Frame[] Render(StoryboardInstance sb, GRContext gpu, int samples, bool syncSeconds, long start)
+    private static Frame[] Render(StoryboardInstance sb, GRContext gpu, int samples, bool serial, bool syncSeconds, long start)
     {
         using var surface = SKSurface.Create(gpu, false, new SKImageInfo(Width, Height, SKColorType.Bgra8888, SKAlphaType.Premul))
             ?? throw new InvalidOperationException("Cannot create offscreen surface.");
         using var renderer = new StoryboardSpriteRenderer();
         var canvas = surface.Canvas;
         var updater = sb.Updater;
+        using var producer = serial ? null : new FrameProducer(updater, samples, Rate);
+        var frame = serial ? new StoryboardFrame(updater.UpdatingStoryboardObjects.Capacity) : null;
         var frames = new Frame[samples];
         using var process = Process.GetCurrentProcess();
         gpu.Flush(true, true);
-        Console.WriteLine($"GPU={gpu.Backend} Size={Width}x{Height} Samples={samples} Rate={Rate} SyncSeconds={syncSeconds} LoadMs={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1}");
+        Console.WriteLine($"GPU={gpu.Backend} Size={Width}x{Height} Samples={samples} Rate={Rate} Serial={serial} SyncSeconds={syncSeconds} LoadMs={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1}");
         var cpu = process.TotalProcessorTime;
         var g0 = GC.CollectionCount(0);
         var g1 = GC.CollectionCount(1);
         var g2 = GC.CollectionCount(2);
         var allocated = GC.GetTotalAllocatedBytes(true);
         var begin = Stopwatch.GetTimestamp();
+        producer?.Start();
         for (var i = 0; i < frames.Length; i++)
         {
             var time = i * 1000.0 / Rate;
             var bytes = GC.GetAllocatedBytesForCurrentThread();
             var t0 = Stopwatch.GetTimestamp();
-            updater.Update((float)time);
+            var sample = producer?.Read();
+            if (sample == null)
+                updater.Update((float)time, frame);
+            else
+                frame = sample.Frame;
             var t1 = Stopwatch.GetTimestamp();
             canvas.Clear(SKColors.Black);
-            renderer.DrawFrame(canvas, updater.UpdatingStoryboardObjects, sb.Resource, StoryboardFilterQuality.Low,
+            renderer.DrawFrame(canvas, frame.Sprites, sb.Resource, StoryboardFilterQuality.Low,
                 false, sb.Info.IsWidescreenStoryboard, Width, Height);
             var t2 = Stopwatch.GetTimestamp();
             // Submit before the next clear. Optional one-second fences isolate driver queue stalls.
@@ -155,9 +161,11 @@ internal static class Program
             if (syncSeconds && (i + 1) % Rate == 0)
                 gpu.Flush(true, true);
             var t3 = Stopwatch.GetTimestamp();
-            frames[i] = new Frame(time, updater.UpdatingStoryboardObjects.Count, renderer.SpritesDrawn,
-                renderer.AtlasCalls, renderer.MeshCalls, renderer.ImageCalls, Milliseconds(t0, t1), Milliseconds(t1, t2),
-                Milliseconds(t2, t3), GC.GetAllocatedBytesForCurrentThread() - bytes);
+            frames[i] = new Frame(time, frame.Count, renderer.SpritesDrawn,
+                renderer.AtlasCalls, renderer.MeshCalls, renderer.ImageCalls, sample?.UpdateMs ?? Milliseconds(t0, t1),
+                Milliseconds(t1, t2), Milliseconds(t2, t3),
+                GC.GetAllocatedBytesForCurrentThread() - bytes + (sample?.Bytes ?? 0),
+                serial ? 0 : Milliseconds(t0, t1), Milliseconds(t0, t3));
         }
         var submitted = Stopwatch.GetTimestamp();
         gpu.Flush(true, true);

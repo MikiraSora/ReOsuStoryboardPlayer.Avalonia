@@ -38,6 +38,9 @@
         <WasmEnableThreads>true</WasmEnableThreads>
     </PropertyGroup>
     -->
+    <PropertyGroup Condition="'$(WasmEnableThreads)' == 'true'">
+        <DefineConstants>$(DefineConstants);WASM_ENABLE_THREADS</DefineConstants>
+    </PropertyGroup>
     
     <ItemGroup>
         <PackageReference Include="Avalonia.Browser" Version="$(AvaloniaVersion)" />

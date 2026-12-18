@@ -25,12 +25,17 @@ dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- "D:
 ```
 
 The runner opens a desktop window to acquire the Skia GPU context. Keep the window visible until it exits.
+On Windows the player tries native OpenGL (WGL), then ANGLE and software rendering. The benchmark requires a GPU.
 It renders every sample at `frame * 1000 / 60` ms from zero through the audio duration or the last storyboard event, whichever ends later.
 Rendering runs uncapped on a 1920 × 1009 offscreen surface with linear filtering, automatic widescreen selection and antialiasing off. Audio stays silent. Normal playback keeps its audio clock.
 
 `LoadMs` covers loading and GPU setup. `WallMs` covers the entire render loop including the final GPU wait, excluding CSV export.
-The CSV reports update, drawing and submission times on the render thread. Submission can include waiting for earlier frames.
-For a separate diagnostic run, append `--sync-seconds` to drain the GPU queue after each 60 samples and compare one-second totals.
+By default one worker evaluates the timeline into four reusable frame buffers while the render thread submits them to Skia in sequence.
+No frames are dropped. Append `--serial` to evaluate and draw on the same thread, as during normal audio playback and in the browser.
+
+In the CSV, `total_ms` measures elapsed time on the render thread. In parallel mode this includes `wait_ms` for the next frame, drawing and submission.
+The worker's `update_ms` overlaps those stages. `thread_bytes` sums allocations on both threads. In serial mode `total_ms` includes the update directly and `wait_ms` is zero.
+Submission can include waiting for earlier frames. Append `--sync-seconds` to drain the GPU queue after each 60 samples for a separate diagnostic run.
 The reported FPS measures throughput. It does not measure display refresh or presentation latency.
 
 ### Todos:

@@ -47,7 +47,12 @@ internal class Program
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UseWin32()
-            .With(new Win32PlatformOptions { UseCompositionSwapChain = true })
+            .With(new Win32PlatformOptions
+            {
+                // Prefer native OpenGL for Skia's atlas draws. Retain ANGLE and raster fallbacks.
+                RenderingMode = [Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+                UseCompositionSwapChain = true
+            })
             .UseHarfBuzz()
             .UseSkia()
             .WithInterFont()
