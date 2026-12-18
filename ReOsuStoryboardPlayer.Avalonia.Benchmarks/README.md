@@ -1,8 +1,18 @@
 # Storyboard playback benchmarks
 
-Run these commands from the solution root with a Release build. Each sample advances the storyboard clock by 1/60 second. The benchmark runs without pacing and leaves normal playback timing unchanged.
+Run these commands from the solution root with a Release build. The benchmark leaves normal playback timing unchanged.
+
+## Window playback
+
+```text
+dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- --window "D:\maps\song" 30000 "D:\maps\song" 176366
+```
+
+Each directory and millisecond position selects one fixed scene. The benchmark opens a 1904 × 984 window outside the desktop and uses the normal player, overlay and swapchain with no FPS limit. The graphics API and GPU come from `setting.json` beside the benchmark executable. Check the reported active backend for fallback. After 1.2 seconds of warmup, each measurement counts new playback clock samples over 2.4 seconds. The final overlay text covers a shorter interval. Window occlusion and driver power management can affect the results.
 
 ## Full GPU replay
+
+Each sample advances the storyboard clock by 1/60 second.
 
 ```text
 dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- "D:\maps\song" serial.csv --serial

@@ -31,6 +31,8 @@ internal static class Program
             return exitCode;
 
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        if (args is ["--window", ..])
+            return WindowBenchmark.Run(args[1..]);
         if (args is ["--core", var csv, _, ..] && Path.GetExtension(csv).Equals(".csv", StringComparison.OrdinalIgnoreCase))
             return ScriptBenchmark.Run(csv, args[2..], Rate);
 
