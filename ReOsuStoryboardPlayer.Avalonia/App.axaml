@@ -13,13 +13,13 @@ RequestedThemeVariant="Default">
 	</Application.Resources>
 
 	<Application.Styles>
-		<FluentTheme/>
+		<Fluent2Theme/>
 
 		<StyleInclude Source="UI/Styles/IconButton.axaml" />
 		<Style Selector="Border.ContentContainer">
 			<Setter Property="CornerRadius" Value="5" />
 			<Setter Property="Padding" Value="5" />
-			<Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
+			<Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
 		</Style>
 		<Style Selector="Button.DialogButton">
 			<Setter Property="Margin" Value="5" />

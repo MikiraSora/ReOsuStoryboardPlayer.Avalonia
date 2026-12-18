@@ -1,8 +1,6 @@
-﻿using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Avalonia.Threading;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Utils;
 using ReOsuStoryboardPlayer.Avalonia.Utils.Injections;
@@ -16,12 +14,14 @@ namespace ReOsuStoryboardPlayer.Avalonia.Services.Dialog.DefaultImpl;
 [Injectio.Attributes.RegisterSingleton<IDialogManager>]
 public class DefaultDialogManager : IDialogManager
 {
-    private readonly Stack<global::Avalonia.Controls.Window> dialogWindowStack = new();
+    private readonly Dispatcher dispatcher;
     private readonly ILogger<DefaultDialogManager> logger;
     private readonly ViewModelFactory viewModelFactory;
 
-    public DefaultDialogManager(ViewModelFactory viewModelFactory, ILogger<DefaultDialogManager> logger)
+    public DefaultDialogManager(ViewModelFactory viewModelFactory, ILogger<DefaultDialogManager> logger,
+        Dispatcher dispatcher)
     {
+        this.dispatcher = dispatcher;
         this.viewModelFactory = viewModelFactory;
         this.logger = logger;
     }
@@ -53,7 +53,7 @@ public class DefaultDialogManager : IDialogManager
 
     private Task<T> ShowDialogInternal<T>(T viewModel) where T : DialogViewModelBase
     {
-        return Dispatcher.UIThread.InvokeAsync(async () =>
+        return dispatcher.InvokeAsync(async () =>
         {
             logger.LogInformationEx($"dialog {viewModel.DialogIdentifier} started.");
             var view = new TemplateDialogView(viewModel);

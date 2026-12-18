@@ -56,9 +56,9 @@
                     </StackPanel>
                 </StackPanel>
 
-                <Grid ColumnDefinitions="3*,1*" Margin="5,10,5,5">
-                    <Button HorizontalContentAlignment="Center" HorizontalAlignment="Stretch"
-                            Command="{Binding ComfirmCommand}" Content="Comfirm" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="5,10,5,5">
+                    <Button HorizontalContentAlignment="Center" HorizontalAlignment="Stretch" Classes="accent"
+                            Command="{Binding ComfirmCommand}" Content="Confirm" />
                     <Button Grid.Column="1" HorizontalContentAlignment="Center" HorizontalAlignment="Stretch"
                             Content="Cancel" Command="{Binding CloseCommand}" />
                 </Grid>

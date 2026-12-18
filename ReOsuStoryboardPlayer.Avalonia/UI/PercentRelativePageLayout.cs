@@ -6,169 +6,93 @@ using ReOsuStoryboardPlayer.Avalonia.Views.Pages;
 
 namespace ReOsuStoryboardPlayer.Avalonia.UI;
 
-public class PercentRelativePageLayout
+public partial class PercentRelativePageLayout : AvaloniaObject
 {
-    public static readonly AttachedProperty<double> WidthPercentRelativePageProperty =
-        AvaloniaProperty.RegisterAttached<Control, Control, double>("WidthPercentRelativePage", double.NaN);
+    [GeneratedAttachedProperty(DefaultValue = double.NaN)]
+    public static partial double GetWidthPercent(Control control);
 
-    public static readonly AttachedProperty<double> HeightPercentRelativePageProperty =
-        AvaloniaProperty.RegisterAttached<Control, Control, double>("HeightPercentRelativePage", double.NaN);
+    [GeneratedAttachedProperty(DefaultValue = double.NaN)]
+    public static partial double GetHeightPercent(Control control);
 
-    public static readonly AttachedProperty<double> MinWidthPercentRelativePageProperty =
-        AvaloniaProperty.RegisterAttached<Control, Control, double>("MinWidthPercentRelativePage", double.NaN);
+    [GeneratedAttachedProperty(DefaultValue = double.NaN)]
+    public static partial double GetMinWidthPercent(Control control);
 
-    public static readonly AttachedProperty<double> MinHeightPercentRelativePageProperty =
-        AvaloniaProperty.RegisterAttached<Control, Control, double>("MinHeightPercentRelativePage", double.NaN);
+    [GeneratedAttachedProperty(DefaultValue = double.NaN)]
+    public static partial double GetMinHeightPercent(Control control);
 
-    public static readonly AttachedProperty<double> MaxWidthPercentRelativePageProperty =
-        AvaloniaProperty.RegisterAttached<Control, Control, double>("MaxWidthPercentRelativePage", double.NaN);
+    [GeneratedAttachedProperty(DefaultValue = double.NaN)]
+    public static partial double GetMaxWidthPercent(Control control);
 
-    public static readonly AttachedProperty<double> MaxHeightPercentRelativePageProperty =
-        AvaloniaProperty.RegisterAttached<Control, Control, double>("MaxHeightPercentRelativePage", double.NaN);
+    [GeneratedAttachedProperty(DefaultValue = double.NaN)]
+    public static partial double GetMaxHeightPercent(Control control);
 
     static PercentRelativePageLayout()
     {
-        WidthPercentRelativePageProperty.Changed.Subscribe(OnPropertyChanged);
-        HeightPercentRelativePageProperty.Changed.Subscribe(OnPropertyChanged);
-
-        MinWidthPercentRelativePageProperty.Changed.Subscribe(OnPropertyChanged);
-        MinHeightPercentRelativePageProperty.Changed.Subscribe(OnPropertyChanged);
-
-        MaxWidthPercentRelativePageProperty.Changed.Subscribe(OnPropertyChanged);
-        MaxHeightPercentRelativePageProperty.Changed.Subscribe(OnPropertyChanged);
+        WidthPercentProperty.Changed.AddClassHandler<Control>(OnPercentChanged);
+        HeightPercentProperty.Changed.AddClassHandler<Control>(OnPercentChanged);
+        MinWidthPercentProperty.Changed.AddClassHandler<Control>(OnPercentChanged);
+        MinHeightPercentProperty.Changed.AddClassHandler<Control>(OnPercentChanged);
+        MaxWidthPercentProperty.Changed.AddClassHandler<Control>(OnPercentChanged);
+        MaxHeightPercentProperty.Changed.AddClassHandler<Control>(OnPercentChanged);
     }
 
-    public static double GetWidthPercent(Control control)
+    private static void OnPercentChanged(Control control, AvaloniaPropertyChangedEventArgs args)
     {
-        return control.GetValue(WidthPercentRelativePageProperty);
-    }
-
-    public static void SetWidthPercent(Control control, double value)
-    {
-        control.SetValue(WidthPercentRelativePageProperty, value);
-    }
-
-    public static void SetMinWidthPercent(Control control, double value)
-    {
-        control.SetValue(MinWidthPercentRelativePageProperty, value);
-    }
-
-    public static double GetMinWidthPercent(Control control)
-    {
-        return control.GetValue(MinWidthPercentRelativePageProperty);
-    }
-
-    public static void SetMaxWidthPercent(Control control, double value)
-    {
-        control.SetValue(MinWidthPercentRelativePageProperty, value);
-    }
-
-    public static double GetMaxWidthPercent(Control control)
-    {
-        return control.GetValue(MinWidthPercentRelativePageProperty);
-    }
-
-    public static double GetHeightPercent(Control control)
-    {
-        return control.GetValue(HeightPercentRelativePageProperty);
-    }
-
-    public static void SetHeightPercent(Control control, double value)
-    {
-        control.SetValue(HeightPercentRelativePageProperty, value);
-    }
-
-    public static double GetMinHeightPercent(Control control)
-    {
-        return control.GetValue(MinHeightPercentRelativePageProperty);
-    }
-
-    public static void SetMinHeightPercent(Control control, double value)
-    {
-        control.SetValue(MinHeightPercentRelativePageProperty, value);
-    }
-
-    public static double GetMaxHeightPercent(Control control)
-    {
-        return control.GetValue(MaxHeightPercentRelativePageProperty);
-    }
-
-    public static void SetMaxHeightPercent(Control control, double value)
-    {
-        control.SetValue(MaxHeightPercentRelativePageProperty, value);
-    }
-
-    private static void OnPropertyChanged(AvaloniaPropertyChangedEventArgs<double> e)
-    {
-        if (e.Sender is Control control)
+        if (!control.GetValue(IsTrackingSizeProperty))
         {
-            control.AttachedToVisualTree -= ControlOnAttachedToVisualTree;
-            control.AttachedToVisualTree += ControlOnAttachedToVisualTree;
+            control.SetValue(IsTrackingSizeProperty, true);
+            control.AttachedToVisualTree += OnAttached;
+            if (control.IsAttachedToVisualTree())
+                TrackSize(control);
         }
+        else if (control.IsAttachedToVisualTree() && GetSizeSource(control) is { } source)
+            ApplySize(control, source.Bounds.Size);
     }
 
-    private static void ControlOnAttachedToVisualTree(object sender, VisualTreeAttachmentEventArgs e)
+    private static readonly AttachedProperty<bool> IsTrackingSizeProperty =
+        AvaloniaProperty.RegisterAttached<PercentRelativePageLayout, Control, bool>("IsTrackingSize");
+
+    private static Control GetSizeSource(Control control)
     {
-        if (sender is not Control control)
+        // Dialog content is hosted outside the page's visual subtree.
+        return control.FindAncestorOfType<PageViewBase>() ?? (Control)TopLevel.GetTopLevel(control);
+    }
+
+    private static void OnAttached(object sender, VisualTreeAttachmentEventArgs args)
+        => TrackSize((Control)sender);
+
+    private static void TrackSize(Control control)
+    {
+        var source = GetSizeSource(control);
+        if (source is null)
             return;
 
-        var parent =
-            FindAncestor<PageViewBase>(control) ??
-            FindChildrenInVisualTreeRecursivly<PageViewBase>(TopLevel.GetTopLevel(control));
+        source.SizeChanged += OnSizeChanged;
+        control.DetachedFromVisualTree += OnDetached;
+        ApplySize(control, source.Bounds.Size);
 
-        // 获取父级容器
-        if (parent != null)
-            parent.GetObservable(Visual.BoundsProperty).Subscribe(bounds =>
-            {
-                var widthPercent = GetWidthPercent(control);
-                var heightPercent = GetHeightPercent(control);
-                var minWidthPercent = GetMinWidthPercent(control);
-                var minHeightPercent = GetMinHeightPercent(control);
-                var maxWidthPercent = GetMaxWidthPercent(control);
-                var maxHeightPercent = GetMaxHeightPercent(control);
+        void OnSizeChanged(object sender, SizeChangedEventArgs e) => ApplySize(control, e.NewSize);
 
-                if (!double.IsNaN(widthPercent))
-                    control.Width = bounds.Width * widthPercent;
-
-                if (!double.IsNaN(heightPercent))
-                    control.Height = bounds.Height * heightPercent;
-
-                if (!double.IsNaN(minWidthPercent))
-                    control.MinWidth = bounds.Width * minWidthPercent;
-
-                if (!double.IsNaN(minHeightPercent))
-                    control.MinHeight = bounds.Height * minHeightPercent;
-
-                if (!double.IsNaN(maxWidthPercent))
-                    control.MaxWidth = bounds.Width * maxWidthPercent;
-
-                if (!double.IsNaN(maxHeightPercent))
-                    control.MaxHeight = bounds.Height * maxHeightPercent;
-            });
-    }
-
-    private static T FindChildrenInVisualTreeRecursivly<T>(Visual control) where T : Visual
-    {
-        if (control == null)
-            return null;
-        if (control is T t)
-            return t;
-        foreach (var child in control.GetVisualChildren())
-            if (FindChildrenInVisualTreeRecursivly<T>(child) is { } result)
-                return result;
-        return default;
-    }
-
-    private static T FindAncestor<T>(Control control) where T : Control
-    {
-        Visual parent = control;
-        while (parent != null)
+        void OnDetached(object sender, VisualTreeAttachmentEventArgs e)
         {
-            parent = parent.GetVisualParent();
-            if (parent is T match)
-                return match;
+            source.SizeChanged -= OnSizeChanged;
+            control.DetachedFromVisualTree -= OnDetached;
         }
+    }
 
-        return null;
+    private static void ApplySize(Control control, Size page)
+    {
+        Apply(Control.WidthProperty, page.Width, GetWidthPercent(control));
+        Apply(Control.HeightProperty, page.Height, GetHeightPercent(control));
+        Apply(Control.MinWidthProperty, page.Width, GetMinWidthPercent(control));
+        Apply(Control.MinHeightProperty, page.Height, GetMinHeightPercent(control));
+        Apply(Control.MaxWidthProperty, page.Width, GetMaxWidthPercent(control));
+        Apply(Control.MaxHeightProperty, page.Height, GetMaxHeightPercent(control));
+
+        void Apply(StyledProperty<double> property, double length, double percent)
+        {
+            if (!double.IsNaN(percent))
+                control.SetCurrentValue(property, length * percent);
+        }
     }
 }

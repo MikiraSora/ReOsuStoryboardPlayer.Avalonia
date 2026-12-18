@@ -7,7 +7,6 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -32,6 +31,7 @@ public partial class StoryboardPlayer : UserControl
             {
                 o.storyboardInstance = v;
                 o.RebuildStoryboardUpdater();
+                o.InvalidateVisual();
             });
 
     public static readonly DirectProperty<StoryboardPlayer, IAudioPlayer> AudioPlayerProperty =
@@ -46,7 +46,7 @@ public partial class StoryboardPlayer : UserControl
                 if (o.storyboardPlayerSetting is not null)
                     o.storyboardPlayerSetting.PropertyChanged -= o.StoryboardPlayerSettingOnPropertyChanged;
                 o.storyboardPlayerSetting = v;
-                if (o.storyboardPlayerSetting is not null)
+                if (o.storyboardPlayerSetting is not null && o.IsAttachedToVisualTree())
                     o.storyboardPlayerSetting.PropertyChanged += o.StoryboardPlayerSettingOnPropertyChanged;
                 o.ApplyPlayerSetting();
             });
@@ -119,13 +119,30 @@ public partial class StoryboardPlayer : UserControl
         set => SetValue(AudioPlayerProperty, value);
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (storyboardPlayerSetting is not null)
+            storyboardPlayerSetting.PropertyChanged += StoryboardPlayerSettingOnPropertyChanged;
+        ApplyPlayerSetting();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (storyboardPlayerSetting is not null)
+            storyboardPlayerSetting.PropertyChanged -= StoryboardPlayerSettingOnPropertyChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
     private void StoryboardPlayerSettingOnPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
             case nameof(PlayerSetting.AntiAliasing):
             case nameof(PlayerSetting.FilterQuality):
+            case nameof(PlayerSetting.WideScreenOption):
                 ApplyPlayerSetting();
+                InvalidateVisual();
                 break;
         }
     }
@@ -153,9 +170,7 @@ public partial class StoryboardPlayer : UserControl
 
         var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         storyboardDrawOperation.Bounds = new Rect(0, 0, Bounds.Width, Bounds.Height) * scale;
-        context?.Custom(storyboardDrawOperation);
-
-        Dispatcher.UIThread.InvokeAsync(InvalidateVisual, DispatcherPriority.Background);
+        context.Custom(storyboardDrawOperation);
     }
 
     private void DrawStoryboards(ImmediateDrawingContext drawingContext, SKCanvas canvas)

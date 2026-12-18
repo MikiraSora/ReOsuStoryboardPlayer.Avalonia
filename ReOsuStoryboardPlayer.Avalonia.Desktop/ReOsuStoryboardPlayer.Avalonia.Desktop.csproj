@@ -11,13 +11,6 @@
     </PropertyGroup>
 
 
-    <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
-        <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    </PropertyGroup>
-    <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
-        <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    </PropertyGroup>
-
     <ItemGroup>
         <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
         <PackageReference Include="DirectNAot" Version="1.8.1" />
@@ -27,9 +20,6 @@
         <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="$(MicrosoftExtensionsVersion)" />
         <PackageReference Include="System.Management" Version="11.0.1" />
         <PackageReference Include="System.Numerics.Tensors" Version="11.0.1" />
-        <PackageReference Include="VelloSharp.Avalonia.Vello" Version="0.5.0-alpha.3" />
-        <PackageReference Include="VelloSharp.Avalonia.Winit" Version="0.5.0-alpha.3" />
-        <PackageReference Include="VelloSharp.Native.Vello" Version="0.5.0-alpha.3" />
     </ItemGroup>
 
     <ItemGroup>

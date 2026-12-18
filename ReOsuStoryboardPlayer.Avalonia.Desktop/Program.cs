@@ -9,8 +9,6 @@ using ReOsuStoryboardPlayer.Avalonia.Desktop.Utils.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Utils;
 using ReOsuStoryboardPlayer.Avalonia.Utils.Injections;
 using ReOsuStoryboardPlayer.Avalonia.Utils.MethodExtensions;
-//using Avalonia.Winit;
-//using VelloSharp.Avalonia.Vello;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Desktop;
 
@@ -48,9 +46,8 @@ internal class Program
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
-            //.UseWinit()
-            //.UseVello()
             .UseWin32()
+            .With(new Win32PlatformOptions { UseCompositionSwapChain = true })
             .UseHarfBuzz()
             .UseSkia()
             .WithInterFont()

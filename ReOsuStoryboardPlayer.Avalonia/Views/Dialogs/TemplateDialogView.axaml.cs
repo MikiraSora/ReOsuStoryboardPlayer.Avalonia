@@ -7,8 +7,8 @@ namespace ReOsuStoryboardPlayer.Avalonia.Views.Dialogs;
 
 public partial class TemplateDialogView : BaseDialog
 {
-    public static readonly StyledProperty<DialogViewModelBase> MainPageContentProperty =
-        AvaloniaProperty.Register<TemplateDialogView, DialogViewModelBase>(nameof(MainPageContent));
+    [GeneratedStyledProperty]
+    public partial DialogViewModelBase MainPageContent { get; set; }
 
     public TemplateDialogView()
     {
@@ -21,11 +21,5 @@ public partial class TemplateDialogView : BaseDialog
         dialogViewModelBase?.SetDialogView(this);
         InitializeComponent();
         DataContext = this;
-    }
-
-    public DialogViewModelBase MainPageContent
-    {
-        get => GetValue(MainPageContentProperty);
-        set => SetValue(MainPageContentProperty, value);
     }
 }

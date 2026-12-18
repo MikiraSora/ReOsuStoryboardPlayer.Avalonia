@@ -25,6 +25,9 @@ public class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+#if DEBUG
+        this.AttachDeveloperTools();
+#endif
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -99,6 +102,7 @@ public class App : Application
             throw new Exception("InitServiceProvider() has been called.");
 
         var serviceCollection = new ServiceCollection();
+        serviceCollection.AddSingleton(Dispatcher);
 
         /*
         //dialog
