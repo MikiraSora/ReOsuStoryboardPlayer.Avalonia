@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -18,20 +19,27 @@ namespace ReOsuStoryboardPlayer.Avalonia.Desktop;
 
 internal static partial class DesktopGraphics
 {
-    internal const string ProbeArgument = "--probe-vulkan";
+    private const string ProbeArgument = "--probe-vulkan";
+    private const int ProbeTimeoutMs = 4000;
 
     internal static AppBuilder Configure(AppBuilder builder)
     {
         Win32RenderingMode[] fallback = [Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software];
-        var tryVulkan = !Design.IsDesignMode && Environment.GetEnvironmentVariable("REOSU_DISABLE_VULKAN") != "1"
-                        && CheckVulkan();
-        return Configure(builder, tryVulkan ? [Win32RenderingMode.Vulkan, .. fallback] : fallback);
+        var version = Design.IsDesignMode || Environment.GetEnvironmentVariable("REOSU_DISABLE_VULKAN") == "1"
+            ? null : CheckVulkan();
+        return Configure(builder, version == null ? fallback : [Win32RenderingMode.Vulkan, .. fallback], version);
     }
 
-    private static AppBuilder Configure(AppBuilder builder, Win32RenderingMode[] modes)
-        => builder.UseWin32()
+    private static AppBuilder Configure(AppBuilder builder, Win32RenderingMode[] modes, Version version)
+    {
+        if (version != null)
+            builder.With(new VulkanOptions
+            {
+                VulkanInstanceCreationOptions = { VulkanVersion = version },
+                VulkanDeviceCreationOptions = { PreferDiscreteGpu = true }
+            });
+        return builder.UseWin32()
             .With(new Win32PlatformOptions { RenderingMode = modes, UseCompositionSwapChain = true })
-            .With(new VulkanOptions { VulkanDeviceCreationOptions = { PreferDiscreteGpu = true } })
             .UseHarfBuzz()
             .UseSkia()
             .With(new SkiaOptions
@@ -40,13 +48,14 @@ internal static partial class DesktopGraphics
                 UseOpacitySaveLayer = false,
                 UseStencilBuffers = false
             });
+    }
 
-    // Some drivers pass device creation and then crash inside the first swapchain draw.
+    // A native crash can occur after device creation, during Skia setup or the first draw.
     // Avalonia's rendering mode list can handle initialization errors but cannot catch a native crash.
-    private static bool CheckVulkan()
+    private static Version CheckVulkan()
     {
         if (Environment.ProcessPath is not { } exe)
-            return false;
+            return null;
 
         try
         {
@@ -54,35 +63,64 @@ internal static partial class DesktopGraphics
             if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
                 start.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
             start.ArgumentList.Add(ProbeArgument);
-            using var probe = Process.Start(start);
-            if (probe == null)
-                return false;
-            if (probe.WaitForExit(4000))
+            start.ArgumentList.Add(string.Empty);
+            var timer = Stopwatch.StartNew();
+            return VulkanProbe.SelectVersion(ceiling =>
             {
-                if (probe.ExitCode == 0)
-                    return true;
-                Trace.TraceWarning($"Vulkan probe exited with code 0x{probe.ExitCode:X8}.");
-            }
-            else
-            {
+                if (timer.ElapsedMilliseconds >= ProbeTimeoutMs)
+                    return VulkanProbe.Failed;
+                start.ArgumentList[^1] = ceiling.ToString(CultureInfo.InvariantCulture);
+                using var probe = Process.Start(start);
+                if (probe == null)
+                    return VulkanProbe.Failed;
+                if (probe.WaitForExit((int)Math.Max(0, ProbeTimeoutMs - timer.ElapsedMilliseconds)))
+                    return probe.ExitCode;
                 probe.Kill();
                 Trace.TraceWarning("Vulkan probe timed out.");
-            }
+                return VulkanProbe.Failed;
+            });
         }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException or NotSupportedException)
         {
             Trace.TraceWarning($"Vulkan probe failed: {e.Message}");
         }
-        return false;
+        return null;
+    }
+
+    [LibraryImport("vulkan-1.dll", EntryPoint = "vkEnumerateInstanceVersion")]
+    private static partial int EnumerateInstanceVersion(out uint apiVersion);
+
+    internal static bool TryRunProbe(string[] args, out int exitCode)
+    {
+        exitCode = VulkanProbe.Failed;
+        if (args is [ProbeArgument])
+            exitCode = VulkanProbe.Succeeded(Probe(VulkanProbe.MaxMinor)) ? 0 : 1;
+        else if (args is [ProbeArgument, var value] && int.TryParse(value, out var ceiling)
+                 && ceiling is >= 1 and <= VulkanProbe.MaxMinor)
+            exitCode = Probe(ceiling);
+        else
+            return false;
+        return true;
     }
 
     // Only the probe process initializes this minimal application. Do not load player settings or audio.
-    internal static int Probe()
+    private static int Probe(int ceiling)
     {
         SetErrorMode(0x0001 | 0x0002); // SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+        var failure = VulkanProbe.Failed;
         try
         {
-            Configure(AppBuilder.Configure<Application>(), [Win32RenderingMode.Vulkan]).SetupWithoutStarting();
+            if (EnumerateInstanceVersion(out var api) != 0)
+                return VulkanProbe.Failed;
+            var minor = VulkanProbe.ChooseMinor(api, ceiling);
+            if (minor == 0)
+                return VulkanProbe.Failed;
+            // Only retry a managed failure during setup. A crash, hang or failed
+            // presentation disqualifies Vulkan for this launch.
+            failure = VulkanProbe.SetupFailed(minor);
+            Configure(AppBuilder.Configure<Application>(), [Win32RenderingMode.Vulkan], new Version(1, minor, 0))
+                .SetupWithoutStarting();
+            failure = VulkanProbe.Failed;
             var window = new Window
             {
                 Width = 96, Height = 96, Position = new PixelPoint(-16000, -16000),
@@ -97,12 +135,12 @@ internal static partial class DesktopGraphics
             ElementComposition.SetElementChildVisual(window, visual);
             Dispatcher.UIThread.MainLoop(timeout.Token);
             window.Close();
-            return handler.Ready ? 0 : 1;
+            return handler.Ready ? VulkanProbe.Success(minor) : VulkanProbe.Failed;
         }
         catch (Exception e)
         {
             Trace.TraceWarning($"Vulkan initialization failed: {e.Message}");
-            return 1;
+            return failure;
         }
     }
 

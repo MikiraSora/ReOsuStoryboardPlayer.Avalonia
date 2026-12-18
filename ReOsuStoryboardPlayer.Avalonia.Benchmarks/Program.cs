@@ -27,8 +27,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is [Desktop.DesktopGraphics.ProbeArgument])
-            return Desktop.DesktopGraphics.Probe();
+        if (Desktop.DesktopGraphics.TryRunProbe(args, out var exitCode))
+            return exitCode;
 
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (args is ["--core", var csv, _, ..] && Path.GetExtension(csv).Equals(".csv", StringComparison.OrdinalIgnoreCase))
@@ -139,8 +139,11 @@ internal static class Program
         var frame = serial ? new StoryboardFrame(updater.UpdatingStoryboardObjects.Capacity) : null;
         var frames = new Frame[samples];
         using var process = Process.GetCurrentProcess();
+        // The offscreen surface has no swapchain to bound outstanding submissions.
+        // A whole map queued at once can crash an integrated GPU driver on the final flush.
+        var drainInterval = syncSeconds ? Rate : gpu.Backend == GRBackend.Vulkan ? 4 * Rate : 0;
         gpu.Flush(true, true);
-        Console.WriteLine($"GPU={gpu.Backend} Size={Width}x{Height} Samples={samples} Rate={Rate} Serial={serial} SyncSeconds={syncSeconds} LoadMs={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1}");
+        Console.WriteLine($"GPU={gpu.Backend} Size={Width}x{Height} Samples={samples} Rate={Rate} Serial={serial} SyncSeconds={syncSeconds} LoadMs={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} DrainInterval={drainInterval}");
         var cpu = process.TotalProcessorTime;
         var g0 = GC.CollectionCount(0);
         var g1 = GC.CollectionCount(1);
@@ -163,9 +166,9 @@ internal static class Program
             renderer.DrawFrame(canvas, frame.Sprites, sb.Resource, StoryboardFilterQuality.Low,
                 false, sb.Info.IsWidescreenStoryboard, Width, Height);
             var t2 = Stopwatch.GetTimestamp();
-            // Submit before the next clear. Optional one-second fences isolate driver queue stalls.
+            // Submit before the next clear.
             surface.Flush(true, false);
-            if (syncSeconds && (i + 1) % Rate == 0)
+            if (drainInterval != 0 && (i + 1) % drainInterval == 0)
                 gpu.Flush(true, true);
             var t3 = Stopwatch.GetTimestamp();
             frames[i] = new Frame(time, frame.Count, renderer.SpritesDrawn,

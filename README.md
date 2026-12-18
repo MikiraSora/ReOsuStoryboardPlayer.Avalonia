@@ -30,7 +30,9 @@ Use **FPS** on the playback toolbar to toggle the performance overlay. To keep i
 
 ### Windows graphics backend
 
-The player and GPU benchmark prefer Vulkan on a compatible discrete GPU. At startup, a separate process tests Vulkan by drawing two frames in a small offscreen window. If it fails, crashes or takes longer than four seconds, the main process skips Vulkan. The fallback order is native OpenGL (WGL), ANGLE, then software rendering. Both WGL and ANGLE appear as `OpenGL` in Skia.
+The player and GPU benchmark prefer Vulkan and select a compatible discrete GPU when available. A separate process queries the Vulkan loader and targets its highest API version between 1.1 and 1.4. This lets Skia resolve the core functions exposed by newer drivers while keeping support for older devices.
+
+The probe draws two frames in a small offscreen window. The main process uses the version that passed. If Avalonia rejects a version during setup, the probe can retry a lower version in a fresh process. All attempts share a four-second budget. A crash, timeout or failed draw ends probing immediately. When Vulkan is unavailable, the player tries native OpenGL (WGL), ANGLE, then software rendering. Both WGL and ANGLE appear as `OpenGL` in Skia.
 
 To skip the startup probe and Vulkan for a driver issue or a benchmark comparison, set `REOSU_DISABLE_VULKAN=1` in the launching process. Remove the variable to restore automatic selection. The probe runs only at startup and does not recover a device lost during playback.
 
@@ -55,7 +57,7 @@ No frames are dropped. Append `--serial` to evaluate and draw on the same thread
 
 In the CSV, `total_ms` measures elapsed time on the render thread. In parallel mode this includes `wait_ms` for the next frame, drawing and submission.
 The worker's `update_ms` overlaps those stages. `thread_bytes` sums allocations on both threads. In serial mode `total_ms` includes the update directly and `wait_ms` is zero.
-Submission can include waiting for earlier frames. Append `--sync-seconds` to drain the GPU queue after each 60 samples for a separate diagnostic run.
+Submission can include waiting for earlier frames. The offscreen Vulkan benchmark drains the queue every 240 samples to limit pending work. Normal window playback uses the swapchain. Append `--sync-seconds` to drain every 60 samples on any GPU backend for a separate diagnostic run. The `DrainInterval` field reports this interval in samples, with zero for no periodic drain.
 The reported FPS measures throughput. It does not measure display refresh or presentation latency.
 
 ### Todos:

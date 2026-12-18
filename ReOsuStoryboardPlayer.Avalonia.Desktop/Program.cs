@@ -22,9 +22,9 @@ internal class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        if (args is [DesktopGraphics.ProbeArgument])
+        if (DesktopGraphics.TryRunProbe(args, out var exitCode))
         {
-            Environment.ExitCode = DesktopGraphics.Probe();
+            Environment.ExitCode = exitCode;
             return;
         }
 
