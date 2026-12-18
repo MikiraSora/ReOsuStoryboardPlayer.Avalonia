@@ -22,7 +22,8 @@ using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Desktop;
 
-internal sealed record ProbeReport(GraphicsAdapter[] Devices, GraphicsAdapter Selected, string Error);
+internal sealed record ProbeReport(GraphicsAdapter[] Devices, GraphicsAdapter Selected, string Error,
+    bool CanSwitchPresentMode = false);
 
 [JsonSerializable(typeof(ProbeReport))]
 [JsonSerializable(typeof(GraphicsAdapter))]
@@ -39,6 +40,7 @@ internal sealed partial class GraphicsProbe
     internal Version Version { get; private set; }
     internal GraphicsAdapter[] Devices { get; private set; } = [];
     internal GraphicsAdapter Selected { get; private set; }
+    internal bool CanSwitchPresentMode { get; private set; }
     internal string Error { get; private set; }
 
     internal static GraphicsProbe Run(GraphicsApi api, GraphicsAdapter preferred)
@@ -94,6 +96,7 @@ internal sealed partial class GraphicsProbe
                 var report = JsonSerializer.Deserialize(line[Prefix.Length..], ProbeJson.Default.ProbeReport);
                 Devices = report.Devices;
                 Selected = report.Selected;
+                CanSwitchPresentMode = report.CanSwitchPresentMode;
                 // Keep the last rejection visible after a successful lower-version retry.
                 Error = report.Error ?? Error;
                 return code;
@@ -141,7 +144,8 @@ internal sealed partial class GraphicsProbe
     private static int Test(GraphicsApi api, int ceiling, GraphicsAdapter preferred, out ProbeReport report)
     {
         SetErrorMode(0x0001 | 0x0002);
-        var adapters = new GraphicsAdapters(preferred);
+        var presentation = api == GraphicsApi.Vulkan ? new VulkanPresentation { ManualPlayback = true } : null;
+        var adapters = new GraphicsAdapters(preferred, presentation);
         var failure = VulkanProbe.Failed;
         var log = new ProbeLog();
         Logger.Sink = log;
@@ -164,7 +168,7 @@ internal sealed partial class GraphicsProbe
                 version = new Version(1, minor, 0);
                 failure = VulkanProbe.SetupFailed(minor);
             }
-            DesktopGraphics.Configure(AppBuilder.Configure<Application>(), [mode], version, adapters, preferred)
+            DesktopGraphics.Configure(AppBuilder.Configure<Application>(), [mode], version, adapters)
                 .SetupWithoutStarting();
             failure = VulkanProbe.Failed;
             var window = new Window
@@ -183,7 +187,9 @@ internal sealed partial class GraphicsProbe
             window.Close();
             if (!handler.Ready)
                 throw new InvalidOperationException("The test window could not render two frames.");
-            report = new(adapters.Devices, adapters.Selected, null);
+            var warning = presentation?.ImmediateError is { } error
+                ? $"Immediate presentation failed ({error}). Using FIFO at the display refresh rate." : null;
+            report = new(adapters.Devices, adapters.Selected, warning, presentation?.CanSwitch == true);
             return version == null ? 0 : VulkanProbe.Success(version.Minor);
         }
         catch (Exception e)

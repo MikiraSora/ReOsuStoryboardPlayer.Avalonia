@@ -22,11 +22,11 @@ Windows: [x64](https://mikirasora.github.io/ReOsuStoryboardPlayer.Avalonia/downl
 
 Playback follows the platform refresh rate by default. In **Player Settings**, uncheck **Sync to display refresh rate** to set a playback FPS limit.
 
-On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. This removes Avalonia's timer delay. Vulkan presentation still depends on the swapchain modes supported by the driver. The OpenGL fallback disables the WGL swap interval where supported.
+On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. With synchronization off, ANGLE and native OpenGL disable the swap interval where supported. Vulkan keeps Mailbox when available. On devices without Mailbox, the player uses Immediate if the driver supports it. Immediate can cause tearing. Drivers that only support FIFO can still limit playback to the display refresh rate.
 
 In the single-threaded browser build, `0` schedules additional rendering between browser animation frames while the page is visible. The browser decides when to present the result. This mode can increase CPU and GPU usage. Positive limits use the regular browser animation loop. Android playback follows the platform scheduler.
 
-Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports the active Skia backend, storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
+Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports the active graphics API, storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
 
 ### Player settings
 
@@ -38,7 +38,7 @@ Choose a **Graphics API** in **Player Settings**. Changing the API or its GPU re
 
 **Automatic** prefers Vulkan and selects a compatible discrete GPU when available. A separate process queries the Vulkan loader and targets its highest API version between 1.1 and 1.4. This lets Skia resolve the core functions exposed by newer drivers while keeping support for older devices.
 
-The probe draws two frames in a small offscreen window. The main process uses the version that passed. If Avalonia rejects a version during setup, the probe can retry a lower version in a fresh process. All attempts share a four-second budget. A crash, timeout or failed draw ends probing immediately. When Vulkan is unavailable, the player tries native OpenGL (WGL), ANGLE, then software rendering. Both WGL and ANGLE appear as `OpenGL` in Skia.
+The probe draws two frames in a small offscreen window. The main process uses the version that passed. If Avalonia rejects a version during setup, the probe can retry a lower version in a fresh process. All attempts share a four-second budget. A crash, timeout or failed draw ends probing immediately. When Vulkan is unavailable, the player tries native OpenGL (WGL), ANGLE, then software rendering. The FPS overlay shows the same **In use** API as the home page, including after a fallback.
 
 Set `REOSU_DISABLE_VULKAN=1` to skip Vulkan for a driver issue or a benchmark comparison. Remove the variable to restore the saved selection. The player also probes devices when you first open a different API's GPU list. It does not recover a device lost during playback.
 

@@ -1,9 +1,12 @@
 using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
+using ReOsuStoryboardPlayer.Avalonia.Services.Render;
+using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 
-internal sealed class PlaybackStatistics
+internal sealed class PlaybackStatistics(Task<GraphicsStatus> graphicsStatus = null)
 {
     private TimeSpan? start;
     private int frames;
@@ -11,6 +14,16 @@ internal sealed class PlaybackStatistics
     private long totalDrawTicks;
 
     internal readonly record struct Averages(double Fps, double FrameMs, double UpdateMs, double DrawMs);
+
+    internal string BackendName(GRBackend? skiaBackend)
+    {
+        // Skia reports OpenGL for both ANGLE and WGL. Use the same observed
+        // backend as the home page, without ever waiting on the render thread.
+        if (graphicsStatus?.IsCompletedSuccessfully == true &&
+            graphicsStatus.Result.Api is { Length: > 0 } api && api != "Unknown")
+            return api;
+        return skiaBackend?.ToString() ?? "CPU";
+    }
 
     public Averages? RecordFrame(TimeSpan now, long updateTicks, long drawTicks)
     {

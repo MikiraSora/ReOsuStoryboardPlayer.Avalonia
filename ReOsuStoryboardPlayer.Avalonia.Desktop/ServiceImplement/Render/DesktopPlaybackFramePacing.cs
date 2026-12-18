@@ -1,8 +1,11 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Avalonia.OpenGL.Egl;
 using Avalonia.Rendering;
 using Avalonia.Rendering.Composition;
+using Avalonia.Skia;
+using Avalonia.Vulkan;
 using Injectio.Attributes;
 using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Services.Render;
@@ -11,7 +14,7 @@ namespace ReOsuStoryboardPlayer.Avalonia.Desktop.ServiceImplement.Render;
 
 [RegisterTransient<IPlaybackFramePacing>]
 internal sealed partial class DesktopPlaybackFramePacing(
-    IRenderManager renderManager, ILogger<DesktopPlaybackFramePacing> logger) : IPlaybackFramePacing
+    IRenderManager renderManager, VulkanPresentation vulkan, ILogger<DesktopPlaybackFramePacing> logger) : IPlaybackFramePacing
 {
     private SleepLoopRenderTimer timer;
     private bool initialized;
@@ -20,9 +23,10 @@ internal sealed partial class DesktopPlaybackFramePacing(
     private bool highResolution;
     private nint deviceContext;
     private int originalInterval;
+    private EglDisplay eglDisplay;
     private bool restorePending;
 
-    public void Apply(Compositor compositor, int frameRateLimit)
+    public void Apply(Compositor compositor, ISkiaSharpApiLease lease, int? frameRateLimit)
     {
         if (!initialized)
         {
@@ -30,6 +34,48 @@ internal sealed partial class DesktopPlaybackFramePacing(
             timer = FindTimer(compositor);
         }
 
+        restorePending = false;
+        using var platform = lease.TryLeasePlatformGraphicsApi();
+        if (platform?.Context is IVulkanPlatformGraphicsContext && vulkan.CanSwitch)
+        {
+            vulkan.ManualPlayback = frameRateLimit != null;
+            // FIFO handles synchronization, so avoid waiting twice.
+            SetTimer(frameRateLimit ?? 0);
+            return;
+        }
+
+        if (timer != null && platform?.Context is EglContext egl && egl.IsCurrent)
+        {
+            var display = egl.Display;
+            var sync = frameRateLimit == null;
+            if (display.EglInterface.SwapInterval(display.Handle, sync ? 1 : 0))
+            {
+                eglDisplay = sync ? null : display;
+                // The EGL swap already waits for vblank. A second wait in the
+                // render timer can drop synchronized playback to half refresh.
+                SetTimer(frameRateLimit ?? 0);
+                return;
+            }
+        }
+
+        if (frameRateLimit == null)
+        {
+            Restore();
+            return;
+        }
+
+        SetTimer(frameRateLimit.Value);
+        // WGL also waits in SwapBuffers, independently of Avalonia's timer.
+        var dc = wglGetCurrentDC();
+        if (dc != deviceContext)
+        {
+            deviceContext = dc;
+            originalInterval = dc == 0 ? 0 : DisableSwapInterval();
+        }
+    }
+
+    private void SetTimer(int frameRateLimit)
+    {
         if (timer != null)
         {
             // Win32 can update the timer when the monitor configuration changes.
@@ -49,19 +95,11 @@ internal sealed partial class DesktopPlaybackFramePacing(
             if (desired != current)
                 SetDesiredFps(timer, desired);
         }
-
-        // WGL also waits in SwapBuffers, independently of Avalonia's timer.
-        restorePending = false;
-        var dc = wglGetCurrentDC();
-        if (dc != deviceContext)
-        {
-            deviceContext = dc;
-            originalInterval = dc == 0 ? 0 : DisableSwapInterval();
-        }
     }
 
     public void Restore()
     {
+        vulkan.ManualPlayback = false;
         if (appliedFps != 0)
         {
             if (originalFps != appliedFps && GetDesiredFps(timer) == appliedFps)
@@ -70,10 +108,16 @@ internal sealed partial class DesktopPlaybackFramePacing(
             appliedFps = 0;
         }
 
-        if (deviceContext == 0 || originalInterval == 0)
+        if (eglDisplay == null && (deviceContext == 0 || originalInterval == 0))
             return;
 
-        if (wglGetCurrentDC() == deviceContext)
+        if (eglDisplay != null && eglDisplay.EglInterface.GetCurrentDisplay() == eglDisplay.Handle)
+        {
+            eglDisplay.EglInterface.SwapInterval(eglDisplay.Handle, 1);
+            eglDisplay = null;
+            restorePending = false;
+        }
+        else if (deviceContext != 0 && wglGetCurrentDC() == deviceContext)
         {
             SetSwapInterval(originalInterval);
             deviceContext = 0;

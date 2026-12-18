@@ -76,6 +76,7 @@ internal class Program
                 {
                     collection.AddReOsuStoryboardPlayerAvaloniaDesktop();
                     collection.AddSingleton<IPersistence>(persistence);
+                    collection.AddSingleton(graphics.Presentation);
                     collection.AddSingleton<IGraphicsService>(provider =>
                     {
                         graphics.Observe(provider.GetRequiredService<IRenderManager>());

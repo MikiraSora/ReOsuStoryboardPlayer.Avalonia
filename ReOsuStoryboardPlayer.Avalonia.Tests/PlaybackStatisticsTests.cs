@@ -1,12 +1,36 @@
 using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
+using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using ReOsuStoryboardPlayer.Avalonia.UI.Controls;
+using SkiaSharp;
 using Xunit;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Tests;
 
 public class PlaybackStatisticsTests
 {
+    [Theory]
+    [InlineData("ANGLE (Direct3D 11)", null)]
+    [InlineData("OpenGL (WGL)", "Vulkan could not initialize.")]
+    public void OverlayUsesActualWindowsApiEvenWhenSkiaReportsOpenGL(string api, string startupError)
+    {
+        var status = new TaskCompletionSource<GraphicsStatus>();
+        var stats = new PlaybackStatistics(status.Task);
+        Assert.Equal("OpenGL", stats.BackendName(GRBackend.OpenGL));
+
+        status.SetResult(new GraphicsStatus(api, "GPU", startupError, null));
+        Assert.Equal(api, stats.BackendName(GRBackend.OpenGL));
+    }
+
+    [Fact]
+    public void OverlayKeepsSkiaAndCpuLabelsWithoutPlatformStatus()
+    {
+        var stats = new PlaybackStatistics();
+        Assert.Equal("Vulkan", stats.BackendName(GRBackend.Vulkan));
+        Assert.Equal("CPU", stats.BackendName(null));
+    }
+
     [Fact]
     public void UsesElapsedFrameIntervalsAndAveragesCpuTimingsSeparately()
     {

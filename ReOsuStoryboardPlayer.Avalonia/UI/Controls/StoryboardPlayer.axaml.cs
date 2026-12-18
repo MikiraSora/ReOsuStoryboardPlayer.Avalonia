@@ -94,7 +94,8 @@ public partial class StoryboardPlayer : UserControl
             if (window != null)
             {
                 window.PropertyChanged += OnVisibilityChanged;
-                window.Screens.Changed += OnScreensChanged;
+                window.Screens.Changed += OnSurfaceChanged;
+                window.ScalingChanged += OnSurfaceChanged;
             }
             RefreshFrame();
         }
@@ -107,7 +108,8 @@ public partial class StoryboardPlayer : UserControl
         if (window != null)
         {
             window.PropertyChanged -= OnVisibilityChanged;
-            window.Screens.Changed -= OnScreensChanged;
+            window.Screens.Changed -= OnSurfaceChanged;
+            window.ScalingChanged -= OnSurfaceChanged;
         }
         window = null;
         if (storyboardPlayerSetting is not null)
@@ -125,11 +127,10 @@ public partial class StoryboardPlayer : UserControl
             RefreshFrame();
     }
 
-    private void OnScreensChanged(object sender, EventArgs e)
+    private void OnSurfaceChanged(object sender, EventArgs e)
     {
-        // Win32 resets its render timer when the display configuration changes.
-        if (storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit != null)
-            RefreshFrame();
+        // Win32 can reset the render timer or replace the EGL surface on a DPI change.
+        visual?.SendHandlerMessage(StoryboardVisual.SurfaceChanged);
     }
 
     private void StoryboardPlayerSettingOnPropertyChanged(object sender, PropertyChangedEventArgs e)
@@ -151,7 +152,11 @@ public partial class StoryboardPlayer : UserControl
     {
         base.OnSizeChanged(e);
         if (visual != null)
+        {
             visual.Size = new Vector(e.NewSize.Width, e.NewSize.Height);
+            // A resize can replace the window's EGL surface and reset its swap interval.
+            visual.SendHandlerMessage(StoryboardVisual.SurfaceChanged);
+        }
     }
 
     internal void Suspend() => visual?.SendHandlerMessage(StoryboardVisual.Suspend);
@@ -175,7 +180,9 @@ public partial class StoryboardPlayer : UserControl
         };
         var showPerformance = storyboardPlayerSetting?.ShowPerformanceOverlay == true && storyboardInstance != null;
         PerformanceOverlay.IsVisible = showPerformance;
-        statistics = showPerformance && audioPlayer?.IsPlaying == true ? new PlaybackStatistics() : null;
+        statistics = showPerformance && audioPlayer?.IsPlaying == true
+            ? new PlaybackStatistics((Application.Current as App)?.RootServiceProvider?.GetService<IGraphicsService>()?.GetStatus())
+            : null;
         if (showPerformance)
             PerformanceText.Text = statistics == null ? "FPS  ·  Paused" : "FPS  --    Avg frame  -- ms";
 
@@ -202,6 +209,7 @@ public partial class StoryboardPlayer : UserControl
     {
         public static readonly object Detach = new();
         public static readonly object Suspend = new();
+        public static readonly object SurfaceChanged = new();
         private StoryboardSpriteRenderer renderer;
         private readonly StoryboardFrame frame = new();
         private Playback state;
@@ -211,6 +219,11 @@ public partial class StoryboardPlayer : UserControl
 
         public override void OnMessage(object message)
         {
+            if (message == SurfaceChanged)
+            {
+                pacingDirty = true;
+                return;
+            }
             if (message == Detach || message == Suspend)
             {
                 state = null;
@@ -252,9 +265,9 @@ public partial class StoryboardPlayer : UserControl
             if (pacingDirty || (pacingActive && !playing))
             {
                 pacingDirty = false;
-                if (playing && pacing != null && state.FrameRateLimit is int limit)
+                if (playing && pacing != null)
                 {
-                    pacing.Apply(compositor, limit);
+                    pacing.Apply(compositor, lease, state.FrameRateLimit);
                     pacingActive = true;
                 }
                 else
@@ -302,7 +315,7 @@ public partial class StoryboardPlayer : UserControl
 
             var text = $"FPS  {sample.Fps:F1}    Avg frame  {sample.FrameMs:F2} ms\n" +
                        $"Update  {sample.UpdateMs:F2} ms    Draw  {sample.DrawMs:F2} ms\n" +
-                       $"Sprites  {renderer.SpritesDrawn}    Size  {EffectiveSize.X:F0} × {EffectiveSize.Y:F0}    {renderer.Backend?.ToString() ?? "CPU"}";
+                       $"Sprites  {renderer.SpritesDrawn}    Size  {EffectiveSize.X:F0} × {EffectiveSize.Y:F0}    {stats.BackendName(renderer.Backend)}";
 #if DEBUG
             var objects = state.Updater.UpdatingStoryboardObjects;
             text += $"\nObjects  {objects.Count}    Commands  {objects.Sum(x => x.ExecutedCommands.Count)}";

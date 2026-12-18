@@ -1,6 +1,7 @@
 #if !WASM_ENABLE_THREADS
 using System.Runtime.InteropServices.JavaScript;
 using Avalonia.Rendering.Composition;
+using Avalonia.Skia;
 using Injectio.Attributes;
 using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 
@@ -11,7 +12,8 @@ internal sealed partial class BrowserPlaybackFramePacing : IPlaybackFramePacing
 {
     private bool uncapped;
 
-    public void Apply(Compositor compositor, int frameRateLimit) => SetUncapped(frameRateLimit == 0);
+    public void Apply(Compositor compositor, ISkiaSharpApiLease lease, int? frameRateLimit) =>
+        SetUncapped(frameRateLimit == 0);
 
     public void Restore() => SetUncapped(false);
 

@@ -24,11 +24,13 @@ internal sealed class DesktopGraphics : IGraphicsService
     private Version version;
     private string apiError;
     private string gpuError;
+    internal VulkanPresentation Presentation { get; } = new();
 
     internal AppBuilder Configure(AppBuilder builder, StoryboardPlayerSetting settings)
     {
         var api = settings.GraphicsApi;
         GraphicsApi? rejected = null;
+        bool canSwitchPresentMode = false;
         var preferred = api switch
         {
             GraphicsApi.Vulkan => settings.VulkanGpu,
@@ -49,6 +51,7 @@ internal sealed class DesktopGraphics : IGraphicsService
             if (api == GraphicsApi.Auto)
                 api = GraphicsApi.Vulkan;
             var check = GraphicsProbe.Run(api, preferred);
+            canSwitchPresentMode = check.Passed && check.CanSwitchPresentMode;
             version = check.Version;
             apiError = check.Error;
             // Do not start a second test when the home page opens after a crash or timeout.
@@ -69,7 +72,7 @@ internal sealed class DesktopGraphics : IGraphicsService
 
         planned = api;
         requested = preferred;
-        adapters = new GraphicsAdapters(preferred);
+        adapters = new GraphicsAdapters(preferred, canSwitchPresentMode ? Presentation : null);
         Win32RenderingMode[] modes = api switch
         {
             GraphicsApi.Vulkan => [Win32RenderingMode.Vulkan, Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
@@ -79,11 +82,11 @@ internal sealed class DesktopGraphics : IGraphicsService
             GraphicsApi.OpenGL => [Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
             _ => [Win32RenderingMode.Software]
         };
-        return Configure(builder, modes, version, adapters, preferred);
+        return Configure(builder, modes, version, adapters);
     }
 
     internal static AppBuilder Configure(AppBuilder builder, Win32RenderingMode[] modes, Version version,
-        GraphicsAdapters adapters, GraphicsAdapter preferred)
+        GraphicsAdapters adapters)
     {
         if (version != null)
         {
@@ -92,11 +95,17 @@ internal sealed class DesktopGraphics : IGraphicsService
                 VulkanInstanceCreationOptions = { VulkanVersion = version },
                 VulkanDeviceCreationOptions = { PreferDiscreteGpu = true }
             };
-            if (preferred != null)
+            if (adapters.NeedsCustomResolver)
                 options.VulkanInstanceCreationOptions.CustomGetProcAddressDelegate = adapters.GetProcAddress;
             builder.With(options);
         }
-        var win32 = new Win32PlatformOptions { RenderingMode = modes, UseCompositionSwapChain = true };
+        var win32 = new Win32PlatformOptions
+        {
+            RenderingMode = modes,
+            // WinUI composition drives the whole render loop from DWM commits.
+            // Use a window surface so ANGLE honors EGL's swap interval, including on fallback.
+            CompositionMode = [Win32CompositionMode.RedirectionSurface]
+        };
         if (modes[0] == Win32RenderingMode.AngleEgl)
             win32.GraphicsAdapterSelectionCallback = adapters.SelectAngle;
         return builder.UseWin32().With(win32)

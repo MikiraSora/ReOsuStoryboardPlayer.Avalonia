@@ -14,12 +14,15 @@ internal sealed unsafe partial class GraphicsAdapters
 {
     private readonly GraphicsAdapter requested;
     private readonly EnumerateDevices enumerate;
+    private readonly VulkanPresentation presentation;
+    internal bool NeedsCustomResolver => requested != null || presentation != null;
 
-    internal GraphicsAdapters(GraphicsAdapter requested)
+    internal GraphicsAdapters(GraphicsAdapter requested, VulkanPresentation presentation)
     {
         this.requested = requested;
         // The Vulkan options retain this instance and its delegate for the instance lifetime.
         enumerate = EnumerateSelectedDevice;
+        this.presentation = presentation;
     }
 
     internal GraphicsAdapter[] Devices { get; private set; } = [];
@@ -58,9 +61,13 @@ internal sealed unsafe partial class GraphicsAdapters
     // Avalonia only supports a discrete GPU preference for Vulkan. Limit its device
     // enumeration to the selected UUID, leaving all capability and surface checks intact.
     internal nint GetProcAddress(nint instance, string name)
-        => name == "vkEnumeratePhysicalDevices" && instance != 0
-            ? Marshal.GetFunctionPointerForDelegate(enumerate)
-            : GetInstanceProcAddr(instance, name);
+    {
+        if (instance != 0 && name == "vkEnumeratePhysicalDevices" && requested != null)
+            return Marshal.GetFunctionPointerForDelegate(enumerate);
+        var address = GetInstanceProcAddr(instance, name);
+        return instance != 0 && address != 0 && presentation != null
+            ? presentation.Resolve(name, address) : address;
+    }
 
     private int EnumerateSelectedDevice(nint instance, uint* count, nint* devices)
     {
