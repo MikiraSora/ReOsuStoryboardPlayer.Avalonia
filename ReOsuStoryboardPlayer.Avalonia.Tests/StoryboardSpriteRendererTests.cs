@@ -276,8 +276,13 @@ public class StoryboardSpriteRendererTests
     [InlineData(StoryboardFilterQuality.Low, true, false, true)]
     [InlineData(StoryboardFilterQuality.High, false, false, true)]
     [InlineData(StoryboardFilterQuality.Low, false, false, true, false)]
+    [InlineData(StoryboardFilterQuality.None, false, true, true, false, true)]
+    [InlineData(StoryboardFilterQuality.Low, false, true, true, false, true)]
+    [InlineData(StoryboardFilterQuality.Low, true, false, true, false, true)]
+    [InlineData(StoryboardFilterQuality.Medium, false, false, true, false, true)]
+    [InlineData(StoryboardFilterQuality.High, false, false, true, false, true)]
     public void RotatedReflectionKeepsAnchorAndRespectsSampling(
-        StoryboardFilterQuality quality, bool antialias, bool batched, bool openGl, bool windows = true)
+        StoryboardFilterQuality quality, bool antialias, bool batched, bool openGl, bool windows = true, bool browser = false)
     {
         using var resources = new StoryboardResource();
         using var tile = SKSurface.Create(new SKImageInfo(2, 2));
@@ -292,7 +297,7 @@ public class StoryboardSpriteRendererTests
         resources.PackFrames([], s => s.Image.Dispose());
         using var bitmap = new SKBitmap(16, 16);
         using var canvas = new SKCanvas(bitmap);
-        using var renderer = new StoryboardSpriteRenderer(true, openGl ? GRBackend.OpenGL : GRBackend.Vulkan, windows);
+        using var renderer = new StoryboardSpriteRenderer(true, openGl ? GRBackend.OpenGL : GRBackend.Vulkan, windows, browser);
         var sprite = Sprite("striped", 8, SKColors.White);
         sprite.Postion = new Vector(8, 12);
         sprite.Scale = new Vector(4, 2);
@@ -308,6 +313,36 @@ public class StoryboardSpriteRendererTests
         Assert.True(bitmap.GetPixel(8, 10).Red > 220);
         Assert.Equal(SKColors.Black, bitmap.GetPixel(8, 13));
         Assert.Equal(SKColors.Black, bitmap.GetPixel(11, 8));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WebGlBatchesRotatedQuadsWithoutAbsorbingAnAdjacentParticleRun(bool counted)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["bar"] = Solid("bar", SKColors.White),
+            ["particle"] = Solid("particle", SKColors.Blue)
+        });
+        resources.PackFrames([], s => s.Image.Dispose());
+        var bar = Sprite("bar", 4, SKColors.Red);
+        bar.Scale = new Vector(2, 1);
+        bar.Rotate = System.MathF.PI / 2;
+        var particle = Sprite("particle", 4, SKColors.White);
+        using var bitmap = new SKBitmap(10, 6);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer(counted, GRBackend.OpenGL, isWindows: false, isBrowser: true);
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, Evaluate([bar, bar, particle, particle]), resources,
+            StoryboardFilterQuality.Low, false, SKRect.Create(10, 6));
+
+        Assert.Equal(1, renderer.MeshCalls);
+        Assert.Equal(1, renderer.AtlasCalls);
+        Assert.Equal(0, renderer.ImageCalls);
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(4, 0));
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(4, 2));
     }
 
     [Fact]

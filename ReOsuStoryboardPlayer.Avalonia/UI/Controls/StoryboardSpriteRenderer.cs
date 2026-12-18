@@ -41,18 +41,21 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     private const int TintsPerBucket = 4;
     private readonly Tint[] tints = new Tint[256 * TintsPerBucket];
     private readonly SpriteMesh mesh;
+    private readonly bool batchRotatedTransforms;
     private readonly bool batchMixedTransforms;
 
     public GRBackend? Backend { get; }
 
     internal StoryboardSpriteRenderer(bool useCountedBatches = true, GRBackend? backend = null)
-        : this(useCountedBatches, backend, OperatingSystem.IsWindows()) { }
+        : this(useCountedBatches, backend, OperatingSystem.IsWindows(), OperatingSystem.IsBrowser()) { }
 
-    internal StoryboardSpriteRenderer(bool useCountedBatches, GRBackend? backend, bool isWindows)
+    internal StoryboardSpriteRenderer(bool useCountedBatches, GRBackend? backend, bool isWindows, bool isBrowser = false)
     {
         Backend = backend;
-        // Skia reports both WGL and ANGLE as OpenGL. Keep WebGL and mobile GL on their existing path.
+        // WebGL benefits from batching rotated quads, but moving ordinary
+        // particles from DrawAtlas to a larger mesh costs more on WASM.
         batchMixedTransforms = backend == GRBackend.Vulkan || (isWindows && backend == GRBackend.OpenGL);
+        batchRotatedTransforms = batchMixedTransforms || (isBrowser && backend == GRBackend.OpenGL);
         counted = useCountedBatches && SkiaBatch.IsSupported(backend);
         mesh = new SpriteMesh(batchMixedTransforms && counted ? 2048 : 256);
         capacity = counted ? 4096 : 1024;
@@ -226,11 +229,11 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
             // also ignores antialiasing at the edges of individual quads.
-            // Vulkan and Windows OpenGL can keep a mixed run on one mesh across atlas tiles.
-            // Uniform particle runs still take the cheaper DrawAtlas path.
-            var useMesh = current == atlas && (batchMixedTransforms
-                ? sx != sy || (mesh.Count > 0 && additive == obj.IsAdditive)
-                : obj.Rotate == 0 && (sx != sy || (mesh.Count > 0 && texture == meshTexture)));
+            var useMesh = current == atlas && (sx != sy
+                ? obj.Rotate == 0 || batchRotatedTransforms
+                : mesh.Count > 0 && (batchMixedTransforms
+                    ? additive == obj.IsAdditive
+                    : obj.Rotate == 0 && texture == meshTexture));
             if (mesh.Count > 0 && (!useMesh || additive != obj.IsAdditive))
                 FlushMesh(canvas, atlas, sampling, additive);
 
