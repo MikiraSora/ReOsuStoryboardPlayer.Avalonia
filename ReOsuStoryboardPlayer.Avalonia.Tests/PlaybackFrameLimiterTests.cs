@@ -9,18 +9,27 @@ namespace ReOsuStoryboardPlayer.Avalonia.Tests;
 public class PlaybackFrameLimiterTests
 {
     [Fact]
-    public void ExistingSettingsKeepPlatformTimingAndIgnoreManualLimitUntilDisabled()
+    public void ExistingSettingsKeepPlatformTiming()
     {
         var settings = JsonSerializer.Deserialize("{}", StoryboardPlayerSetting.JsonTypeInfo);
         Assert.True(settings.SyncToDisplay);
         Assert.Equal(0, settings.PlaybackFrameRateLimit);
-        settings.PlaybackFrameRateLimit = 24;
-        Assert.Equal(0, settings.EffectivePlaybackFrameRateLimit);
+        Assert.Null(settings.EffectivePlaybackFrameRateLimit);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(24)]
+    [InlineData(1000)]
+    public void SynchronizingTemporarilyOverridesManualPlayback(int limit)
+    {
+        var settings = new StoryboardPlayerSetting { PlaybackFrameRateLimit = limit };
+        Assert.Null(settings.EffectivePlaybackFrameRateLimit);
         settings.SyncToDisplay = false;
-        Assert.Equal(24, settings.EffectivePlaybackFrameRateLimit);
+        Assert.Equal(limit, settings.EffectivePlaybackFrameRateLimit);
         settings.SyncToDisplay = true;
-        Assert.Equal(0, settings.EffectivePlaybackFrameRateLimit);
-        Assert.Equal(24, settings.PlaybackFrameRateLimit);
+        Assert.Null(settings.EffectivePlaybackFrameRateLimit);
+        Assert.Equal(limit, settings.PlaybackFrameRateLimit);
     }
 
     [Fact]

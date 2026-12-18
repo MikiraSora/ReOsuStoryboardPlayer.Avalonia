@@ -38,8 +38,9 @@ public partial class StoryboardPlayerSetting : ObservableObject
     [ObservableProperty]
     public partial int PlaybackFrameRateLimit { get; set; }
 
-    // Avalonia already schedules animation frames at the platform's refresh cadence.
-    internal int EffectivePlaybackFrameRateLimit => SyncToDisplay ? 0 : PlaybackFrameRateLimit;
+    // null keeps platform timing. An explicit zero requests uncapped rendering.
+    internal int? EffectivePlaybackFrameRateLimit => SyncToDisplay || PlaybackFrameRateLimit < 0
+        ? null : PlaybackFrameRateLimit;
 
     /// <summary>
     ///     if beatmap's AudioLeadIn is zero, set DefaultAudioLeadInSeconds as well.

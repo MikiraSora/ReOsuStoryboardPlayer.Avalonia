@@ -2,12 +2,14 @@ using System;
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
 using ReOsuStoryboardPlayer.Avalonia.ViewModels.Pages.Play;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Views.Pages.Play;
 
 public partial class PlayPageView : PageViewBase
 {
+    private readonly DispatcherTimer transportTimer = new() { Interval = TimeSpan.FromSeconds(1d / 60) };
     private PlayPageViewModel activePlayer;
     private Action<TimeSpan> nextFrame;
     private bool framePending;
@@ -16,6 +18,7 @@ public partial class PlayPageView : PageViewBase
     public PlayPageView()
     {
         InitializeComponent();
+        transportTimer.Tick += (_, _) => activePlayer?.RefreshPlaybackTime();
         Loaded += (_, _) => UpdateFrameSource();
         Unloaded += (_, _) => UpdateFrameSource();
         PropertyChanged += (_, args) =>
@@ -45,11 +48,15 @@ public partial class PlayPageView : PageViewBase
             activePlayer.PropertyChanged -= OnPlaybackChanged;
 
         activePlayer = model;
+        transportTimer.Stop();
         playing = false;
         framePending = false;
         nextFrame = null;
         if (model == null)
+        {
+            Player.Suspend();
             return;
+        }
 
         // A queued frame may outlive the page or its previous Android activity.
         Action<TimeSpan> tick = null;
@@ -87,7 +94,11 @@ public partial class PlayPageView : PageViewBase
         if (!playing || !isPlaying)
             Player.RefreshFrame();
         playing = isPlaying;
-        if (!framePending && playing && activePlayer.IsControlPanelVisible && TopLevel.GetTopLevel(this) is { } root)
+        var showProgress = playing && activePlayer.IsControlPanelVisible;
+        // Don't run progress bindings thousands of times per second when the render loop is unlocked.
+        transportTimer.IsEnabled = showProgress && OperatingSystem.IsWindows() &&
+                                   activePlayer.StoryboardPlayerSetting?.EffectivePlaybackFrameRateLimit is 0 or > 60;
+        if (showProgress && !transportTimer.IsEnabled && !framePending && TopLevel.GetTopLevel(this) is { } root)
         {
             framePending = true;
             root.RequestAnimationFrame(nextFrame);

@@ -8,8 +8,10 @@ using Avalonia.Media;
 using Avalonia.Rendering.Composition;
 using Avalonia.Skia;
 using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Audio;
+using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Core.Kernel;
 using SkiaSharp;
@@ -49,6 +51,7 @@ public partial class StoryboardPlayer : UserControl
             });
 
     private CompositionCustomVisual visual;
+    private Window window;
     private IAudioPlayer audioPlayer;
     private StoryboardInstance storyboardInstance;
     private StoryboardPlayerSetting storyboardPlayerSetting = new();
@@ -56,6 +59,7 @@ public partial class StoryboardPlayer : UserControl
     public StoryboardPlayer()
     {
         InitializeComponent();
+        PropertyChanged += OnVisibilityChanged;
     }
 
     public StoryboardInstance StoryboardInstance
@@ -81,9 +85,13 @@ public partial class StoryboardPlayer : UserControl
         base.OnAttachedToVisualTree(e);
         if (ElementComposition.GetElementVisual(this)?.Compositor is { } compositor)
         {
-            visual = compositor.CreateCustomVisual(new StoryboardVisual());
+            var pacing = (Application.Current as App)?.RootServiceProvider?.GetService<IPlaybackFramePacing>();
+            visual = compositor.CreateCustomVisual(new StoryboardVisual(compositor, pacing));
             visual.Size = new Vector(Bounds.Width, Bounds.Height);
             ElementComposition.SetElementChildVisual(this, visual);
+            window = TopLevel.GetTopLevel(this) as Window;
+            if (window != null)
+                window.PropertyChanged += OnVisibilityChanged;
             RefreshFrame();
         }
         if (storyboardPlayerSetting is not null)
@@ -92,12 +100,21 @@ public partial class StoryboardPlayer : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        if (window != null)
+            window.PropertyChanged -= OnVisibilityChanged;
+        window = null;
         if (storyboardPlayerSetting is not null)
             storyboardPlayerSetting.PropertyChanged -= StoryboardPlayerSettingOnPropertyChanged;
         visual?.SendHandlerMessage(StoryboardVisual.Detach);
         ElementComposition.SetElementChildVisual(this, null);
         visual = null;
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnVisibilityChanged(object sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Window.WindowStateProperty || e.Property == IsVisibleProperty)
+            RefreshFrame();
     }
 
     private void StoryboardPlayerSettingOnPropertyChanged(object sender, PropertyChangedEventArgs e)
@@ -121,10 +138,18 @@ public partial class StoryboardPlayer : UserControl
             visual.Size = new Vector(e.NewSize.Width, e.NewSize.Height);
     }
 
+    internal void Suspend() => visual?.SendHandlerMessage(StoryboardVisual.Suspend);
+
     internal void RefreshFrame()
     {
         if (visual == null)
             return;
+
+        if (!IsVisible || window is { IsVisible: false } or { WindowState: WindowState.Minimized })
+        {
+            Suspend();
+            return;
+        }
 
         var wide = (storyboardPlayerSetting?.WideScreenOption ?? WideScreenOption.Auto) switch
         {
@@ -135,15 +160,16 @@ public partial class StoryboardPlayer : UserControl
         visual.SendHandlerMessage(new Playback(storyboardInstance?.Updater, storyboardInstance?.Resource, audioPlayer, wide,
             storyboardPlayerSetting?.FilterQuality ?? StoryboardFilterQuality.Low,
             storyboardPlayerSetting?.AntiAliasing ?? false,
-            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit ?? 0));
+            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit));
     }
 
     private sealed record Playback(StoryboardUpdater Updater, StoryboardResource Resource, IAudioPlayer Audio,
-        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int FrameRateLimit);
+        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int? FrameRateLimit);
 
-    private sealed class StoryboardVisual : CompositionCustomVisualHandler
+    private sealed class StoryboardVisual(Compositor compositor, IPlaybackFramePacing pacing) : CompositionCustomVisualHandler
     {
         public static readonly object Detach = new();
+        public static readonly object Suspend = new();
         private readonly StoryboardSpriteRenderer renderer = new();
         private readonly StoryboardFrame frame = new();
         private Playback state;
@@ -157,9 +183,12 @@ public partial class StoryboardPlayer : UserControl
 
         public override void OnMessage(object message)
         {
-            if (message == Detach)
+            if (message == Detach || message == Suspend)
             {
                 state = null;
+                pacing?.Restore();
+                if (message == Suspend)
+                    return;
                 renderer.Dispose();
 #if DEBUG
                 textFont.Dispose();
@@ -169,7 +198,9 @@ public partial class StoryboardPlayer : UserControl
                 return;
             }
             state = (Playback)message;
-            frameLimiter = new PlaybackFrameLimiter(state.FrameRateLimit);
+            if (state.Updater == null)
+                pacing?.Restore();
+            frameLimiter = new PlaybackFrameLimiter(state.FrameRateLimit ?? 0);
 #if DEBUG
             fpsStart = null;
             fps = "--";
@@ -195,6 +226,10 @@ public partial class StoryboardPlayer : UserControl
                 return;
 
             using var lease = leaseFeature.Lease();
+            if (state.FrameRateLimit is int limit && state.Audio?.IsPlaying == true)
+                pacing?.Apply(compositor, limit);
+            else
+                pacing?.Restore();
             var canvas = lease.SkCanvas;
             canvas.Clear(SKColors.Black);
             DrawStoryboards(canvas);

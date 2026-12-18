@@ -18,6 +18,12 @@ Windows: [x64](https://mikirasora.github.io/ReOsuStoryboardPlayer.Avalonia/downl
 * Storyboard Implementation: [ReOsuStoryboardPlayer.Core](https://github.com/MikiraSora/ReOsuStoryboardPlayer/tree/master/ReOsuStoryboardPlayer.Core)
 * Audio Implementation:[Windows MediaPlayer](https://learn.microsoft.com/zh-cn/uwp/api/windows.media.playback.mediaplayer) / [WASAPI&Media Foundation Powered by DirectNAot](https://github.com/smourier/DirectNAot) / [WebAudio](https://developer.mozilla.org/zh-CN/docs/Web/API/Web_Audio_API)
 
+### Playback frame rate
+
+Playback follows the platform refresh rate by default. In **Player Settings**, uncheck **Sync to display refresh rate** to set a playback FPS limit.
+
+On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. This removes Avalonia's timer delay and disables the WGL swap interval where supported. The display still refreshes at its own rate. Browser and Android playback remain subject to platform frame scheduling.
+
 ### Full storyboard benchmark on Windows
 
 ```powershell
