@@ -55,6 +55,8 @@ internal sealed class VulkanWindowSurface(INativePlatformHandleSurface native, V
             }
         }
         presentation.Direct = false;
+        // The standard target must establish its own mode-switch support.
+        presentation.CanSwitch = false;
         return context.CreateRenderTarget([native]);
     }
 }

@@ -5,9 +5,9 @@ using Vortice.Vulkan;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Desktop;
 
-// Avalonia 12.2 chooses Mailbox, then FIFO, even when Immediate is supported.
-// Only install the callbacks in the player if the separate window probe found
-// FIFO + Immediate without Mailbox. All swapchain work runs on the compositor.
+// The direct target chooses its own present mode. On the standard target
+// Avalonia 12.2 prefers Mailbox to FIFO. Only override its FIFO swapchains
+// when Immediate is available without Mailbox.
 internal sealed unsafe partial class VulkanPresentation
 {
     private readonly GetModes getModes;

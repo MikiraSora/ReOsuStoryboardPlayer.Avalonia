@@ -22,7 +22,7 @@ Windows: [x64](https://mikirasora.github.io/ReOsuStoryboardPlayer.Avalonia/downl
 
 Playback follows the platform refresh rate by default. In **Player Settings**, uncheck **Sync to display refresh rate** to set a playback FPS limit.
 
-On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. With synchronization off, ANGLE and native OpenGL disable the swap interval where supported. Vulkan keeps Mailbox when available. On devices without Mailbox, the player uses Immediate if the driver supports it. Immediate can cause tearing. Drivers that only support FIFO can still limit playback to the display refresh rate.
+On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. With synchronization off, ANGLE and native OpenGL disable the swap interval where supported. The direct Vulkan renderer uses FIFO for synchronized playback. With synchronization off it prefers Mailbox, then Immediate, then FIFO. Immediate can cause tearing. Drivers that only support FIFO can still limit playback to the display refresh rate.
 
 In the single-threaded browser build, `0` schedules additional rendering between browser animation frames while the page is visible. The browser decides when to present the result. This mode can increase CPU and GPU usage. Positive limits use the regular browser animation loop. The browser always evaluates each storyboard frame synchronously in this build, even when saved settings request more update threads. The background snapshot worker is part of the Windows desktop project only. Android playback follows the platform scheduler.
 

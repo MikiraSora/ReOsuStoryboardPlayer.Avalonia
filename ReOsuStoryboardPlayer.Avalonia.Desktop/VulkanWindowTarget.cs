@@ -26,7 +26,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
     private VkCommandPool pool;
     private VkFormat format;
     private PixelSize size;
-    private bool immediate;
+    private bool manualPlayback;
     private bool invalid;
     private bool disposed;
     private Image[] images = [];
@@ -107,8 +107,11 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         var modes = new VkPresentModeKHR[count];
         Check(instance.vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, modes));
         var mailbox = Array.IndexOf(modes, VkPresentModeKHR.Mailbox) >= 0;
-        var canSwitch = !mailbox && Array.IndexOf(modes, VkPresentModeKHR.Immediate) >= 0;
-        immediate = canSwitch && presentation.ManualPlayback;
+        // FIFO paces synchronized playback even on Mailbox devices. Mailbox
+        // can replace queued frames, leaving pacing up to the render timer.
+        var canSwitch = (mailbox || Array.IndexOf(modes, VkPresentModeKHR.Immediate) >= 0) &&
+                        Array.IndexOf(modes, VkPresentModeKHR.Fifo) >= 0;
+        manualPlayback = canSwitch && presentation.ManualPlayback;
         var extent = caps.currentExtent;
         if (extent.width == uint.MaxValue || extent.height == uint.MaxValue)
             throw new NotSupportedException("Vulkan surface has no fixed window extent.");
@@ -132,8 +135,8 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
             imageSharingMode = VkSharingMode.Exclusive,
             preTransform = caps.currentTransform,
             compositeAlpha = VkCompositeAlphaFlagsKHR.Opaque,
-            presentMode = mailbox ? VkPresentModeKHR.Mailbox :
-                immediate ? VkPresentModeKHR.Immediate : VkPresentModeKHR.Fifo,
+            presentMode = !manualPlayback ? VkPresentModeKHR.Fifo :
+                mailbox ? VkPresentModeKHR.Mailbox : VkPresentModeKHR.Immediate,
             clipped = true
         };
         var result = device.vkCreateSwapchainKHR(in info, out var chain);
@@ -188,7 +191,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
     }
 
     public PlatformRenderTargetState State =>
-        invalid || size != window.Size || (presentation.CanSwitch && immediate != presentation.ManualPlayback)
+        invalid || size != window.Size || (presentation.CanSwitch && manualPlayback != presentation.ManualPlayback)
             ? PlatformRenderTargetState.Corrupted : PlatformRenderTargetState.Ready;
 
     public IVulkanRenderSession BeginDraw()
