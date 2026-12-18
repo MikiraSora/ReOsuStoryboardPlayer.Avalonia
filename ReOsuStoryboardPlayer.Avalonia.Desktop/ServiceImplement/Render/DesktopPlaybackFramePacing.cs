@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Avalonia.OpenGL;
 using Avalonia.OpenGL.Egl;
 using Avalonia.Rendering;
 using Avalonia.Rendering.Composition;
@@ -61,6 +62,11 @@ internal sealed partial class DesktopPlaybackFramePacing(
         if (frameRateLimit == null)
         {
             Restore();
+            // With coarse waits a 120 Hz tick can take ~16 ms and miss every
+            // other vblank. Keep the display timer as a fallback for drivers
+            // that override WGL swap control in their control panel.
+            if (timer != null && platform?.Context is IGlContext { Version.Type: GlProfileType.OpenGL })
+                SetHighResolution(true);
             return;
         }
 
@@ -100,11 +106,12 @@ internal sealed partial class DesktopPlaybackFramePacing(
     public void Restore()
     {
         vulkan.ManualPlayback = false;
+        // Synchronized WGL also requests precision without changing DesiredFps.
+        SetHighResolution(false);
         if (appliedFps != 0)
         {
             if (originalFps != appliedFps && GetDesiredFps(timer) == appliedFps)
                 SetDesiredFps(timer, originalFps);
-            SetHighResolution(false);
             appliedFps = 0;
         }
 
