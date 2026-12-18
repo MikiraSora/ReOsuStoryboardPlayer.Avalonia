@@ -28,13 +28,19 @@ In the single-threaded browser build, `0` schedules additional rendering between
 
 Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports the active Skia backend, storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
 
+### Player settings
+
+Windows saves player settings, including playback volume and mute, in `setting.json` beside the executable. The file holds one JSON object. The player saves changes automatically and flushes pending changes on normal exit. **Save Settings** writes immediately. Use a writable folder. The home page reports read and write errors. Android uses app storage and the browser uses local storage.
+
 ### Windows graphics backend
 
-The player and GPU benchmark prefer Vulkan and select a compatible discrete GPU when available. A separate process queries the Vulkan loader and targets its highest API version between 1.1 and 1.4. This lets Skia resolve the core functions exposed by newer drivers while keeping support for older devices.
+Choose a **Graphics API** in **Player Settings**. Changing the API or its GPU reveals a **Restart** button that saves the settings and reopens the player. **Vulkan** and **ANGLE (Direct3D 11)** each remember a separate GPU selection. **OpenGL (WGL)** leaves GPU selection to Windows and the driver. **Software** renders on the CPU. The **In use** labels show the current session. Startup errors appear beside the affected option. Falling back leaves the saved preferences intact.
+
+**Automatic** prefers Vulkan and selects a compatible discrete GPU when available. A separate process queries the Vulkan loader and targets its highest API version between 1.1 and 1.4. This lets Skia resolve the core functions exposed by newer drivers while keeping support for older devices.
 
 The probe draws two frames in a small offscreen window. The main process uses the version that passed. If Avalonia rejects a version during setup, the probe can retry a lower version in a fresh process. All attempts share a four-second budget. A crash, timeout or failed draw ends probing immediately. When Vulkan is unavailable, the player tries native OpenGL (WGL), ANGLE, then software rendering. Both WGL and ANGLE appear as `OpenGL` in Skia.
 
-To skip the startup probe and Vulkan for a driver issue or a benchmark comparison, set `REOSU_DISABLE_VULKAN=1` in the launching process. Remove the variable to restore automatic selection. The probe runs only at startup and does not recover a device lost during playback.
+Set `REOSU_DISABLE_VULKAN=1` to skip Vulkan for a driver issue or a benchmark comparison. Remove the variable to restore the saved selection. The player also probes devices when you first open a different API's GPU list. It does not recover a device lost during playback.
 
 On Vulkan, adjacent sprites in the same atlas can share a mesh across rotations, reflections and changes of scale. This path preserves draw order and requires **None** or **Low** filtering with antialiasing off.
 

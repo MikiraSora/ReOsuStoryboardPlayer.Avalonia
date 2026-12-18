@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -40,6 +41,17 @@ public partial class DesktopWindowManager : ObservableObject, IWindowManager
             FileName = url,
             UseShellExecute = true
         });
+    }
+
+    public void Restart()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime lifetime)
+            throw new InvalidOperationException("No desktop application is running.");
+        var start = Program.CreateStartInfo();
+        foreach (var arg in Environment.GetCommandLineArgs().Skip(1))
+            start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the player.");
+        lifetime.Shutdown();
     }
 
     public global::Avalonia.Controls.Window GetMainWindow()

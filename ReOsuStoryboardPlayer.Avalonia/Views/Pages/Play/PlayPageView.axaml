@@ -101,7 +101,7 @@
                         <Button Command="{Binding VolumeMuteOrNotCommand}" AutomationProperties.Name="Toggle mute"
                                 Classes="IconButton">
                             <ic:SymbolIcon FontSize="20" IconVariant="Filled"
-                                           Symbol="{Binding AudioPlayer.Volume, Converter={x:Static converters:PlaybackConverters.VolumeIcon}}" />
+                                           Symbol="{Binding PlaybackVolume, Converter={x:Static converters:PlaybackConverters.VolumeIcon}}" />
                         </Button>
 
                         <!-- 音量Slider -->
@@ -110,7 +110,7 @@
                                 Width="100"
                                 VerticalAlignment="Center"
                                 Margin="2,0,10,0"
-                                Value="{Binding AudioPlayer.Volume, Mode=TwoWay}"
+                                Value="{Binding PlaybackVolume, Mode=TwoWay}"
                                 TickFrequency="0.01"
                                 IsSnapToTickEnabled="False" />
 

@@ -9,4 +9,6 @@ public interface IWindowManager : INotifyPropertyChanged
     string MainWindowTitle { get; set; }
 
     void OpenUrl(string url);
+
+    void Restart() => throw new System.NotSupportedException();
 }

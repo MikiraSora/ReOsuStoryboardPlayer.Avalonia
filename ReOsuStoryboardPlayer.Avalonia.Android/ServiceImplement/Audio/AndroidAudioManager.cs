@@ -1,5 +1,4 @@
 ﻿using Injectio.Attributes;
-using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Audio;
 using ReOsuStoryboardPlayer.Avalonia.Services.Persistences;
 using ReOsuStoryboardPlayer.Avalonia.Services.Plaform;
@@ -26,7 +25,7 @@ namespace ReOsuStoryboardPlayer.Avalonia.Android.ServiceImplement.Audio
 
         public async Task<IAudioPlayer> LoadAudio(Stream stream, double prependLeadInSeconds)
         {
-            var playerSetting = await persistence.Load(StoryboardPlayerSetting.JsonTypeInfo);
+            var playerSetting = await persistence.Load();
             var player = serviceProvider.Resolve<AndroidAudioPlayer>();
 
             await Task.Run(() => player.Load(stream, prependLeadInSeconds, playerSetting.UpdateThreadCount, playerSetting.AudioSampleRate));

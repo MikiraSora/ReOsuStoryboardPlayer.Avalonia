@@ -60,7 +60,7 @@ public class StoryboardLoader
         dumpDirectory(sb, fsRoot);
         logger.LogDebugEx(sb.ToString());
 
-        var playerSettings = await persistence.Load(JsonSourceGenerationContext.Default.StoryboardPlayerSetting);
+        var playerSettings = await persistence.Load();
 
         var info = await BeatmapFolderInfoEx.Parse(fsRoot, string.Empty, parameterManager.Parameters, playerSettings);
         if (info == null)

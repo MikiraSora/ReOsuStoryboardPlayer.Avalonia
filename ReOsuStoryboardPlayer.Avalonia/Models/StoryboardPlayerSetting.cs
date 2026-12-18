@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Serialization.Metadata;
+﻿using System;
+using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.Mvvm.ComponentModel;
 using ReOsuStoryboardPlayer.Avalonia.Utils;
 using SkiaSharp;
@@ -7,6 +8,26 @@ namespace ReOsuStoryboardPlayer.Avalonia.Models;
 
 public partial class StoryboardPlayerSetting : ObservableObject
 {
+    [ObservableProperty]
+    public partial GraphicsApi GraphicsApi { get; set; }
+
+    [ObservableProperty]
+    public partial GraphicsAdapter VulkanGpu { get; set; }
+
+    [ObservableProperty]
+    public partial GraphicsAdapter AngleGpu { get; set; }
+
+    private float volume = 1;
+
+    public float Volume
+    {
+        get => volume;
+        set => SetProperty(ref volume, float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1);
+    }
+
+    [ObservableProperty]
+    public partial bool Muted { get; set; }
+
     [ObservableProperty]
     public partial bool AntiAliasing { get; set; } = false;
 
@@ -149,6 +170,20 @@ public partial class StoryboardPlayerSetting : ObservableObject
             OnPropertyChanged();
         }
     }
+}
+
+public enum GraphicsApi
+{
+    Auto,
+    Vulkan,
+    OpenGL,
+    Angle,
+    Software
+}
+
+public sealed record GraphicsAdapter(string Id, string Name)
+{
+    public override string ToString() => Name;
 }
 
 public enum StoryboardFilterQuality

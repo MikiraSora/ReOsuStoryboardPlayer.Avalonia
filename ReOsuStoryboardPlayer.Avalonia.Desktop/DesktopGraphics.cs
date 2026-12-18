@@ -1,45 +1,105 @@
 using System;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Globalization;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Threading;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Rendering.Composition;
+using Avalonia.OpenGL;
 using Avalonia.Skia;
-using Avalonia.Threading;
 using Avalonia.Vulkan;
+using ReOsuStoryboardPlayer.Avalonia.Models;
+using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Desktop;
 
-internal static partial class DesktopGraphics
+internal sealed class DesktopGraphics : IGraphicsService
 {
-    private const string ProbeArgument = "--probe-vulkan";
-    private const int ProbeTimeoutMs = 4000;
+    private readonly Dictionary<GraphicsApi, Task<GraphicsDevices>> devices = new();
+    private readonly TaskCompletionSource<GraphicsStatus> status = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private GraphicsAdapters adapters;
+    private GraphicsApi planned;
+    private GraphicsAdapter requested;
+    private Version version;
+    private string apiError;
+    private string gpuError;
 
-    internal static AppBuilder Configure(AppBuilder builder)
+    internal AppBuilder Configure(AppBuilder builder, StoryboardPlayerSetting settings)
     {
-        Win32RenderingMode[] fallback = [Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software];
-        var version = Design.IsDesignMode || Environment.GetEnvironmentVariable("REOSU_DISABLE_VULKAN") == "1"
-            ? null : CheckVulkan();
-        return Configure(builder, version == null ? fallback : [Win32RenderingMode.Vulkan, .. fallback], version);
+        var api = settings.GraphicsApi;
+        GraphicsApi? rejected = null;
+        var preferred = api switch
+        {
+            GraphicsApi.Vulkan => settings.VulkanGpu,
+            GraphicsApi.Angle => settings.AngleGpu,
+            _ => null
+        };
+        if (Design.IsDesignMode)
+            api = GraphicsApi.OpenGL;
+        else if (api is GraphicsApi.Auto or GraphicsApi.Vulkan &&
+                 Environment.GetEnvironmentVariable("REOSU_DISABLE_VULKAN") == "1")
+        {
+            apiError = "Vulkan was disabled by REOSU_DISABLE_VULKAN.";
+            api = GraphicsApi.OpenGL;
+            preferred = null;
+        }
+        else if (api != GraphicsApi.Software)
+        {
+            if (api == GraphicsApi.Auto)
+                api = GraphicsApi.Vulkan;
+            var check = GraphicsProbe.Run(api, preferred);
+            version = check.Version;
+            apiError = check.Error;
+            // Do not start a second test when the home page opens after a crash or timeout.
+            devices[api] = Task.FromResult(new GraphicsDevices(check.Devices));
+            if (preferred != null && (!check.Passed || preferred.Id != check.Selected?.Id))
+            {
+                gpuError = check.Passed
+                    ? $"{preferred.Name} is unavailable. Using automatic GPU selection."
+                    : $"{preferred.Name} could not be used with {Label(api)}.";
+                preferred = null;
+            }
+            if (!check.Passed)
+            {
+                rejected = api;
+                api = api == GraphicsApi.OpenGL ? GraphicsApi.Angle : GraphicsApi.OpenGL;
+            }
+        }
+
+        planned = api;
+        requested = preferred;
+        adapters = new GraphicsAdapters(preferred);
+        Win32RenderingMode[] modes = api switch
+        {
+            GraphicsApi.Vulkan => [Win32RenderingMode.Vulkan, Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+            GraphicsApi.Angle when rejected == GraphicsApi.OpenGL => [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+            GraphicsApi.Angle => [Win32RenderingMode.AngleEgl, Win32RenderingMode.Wgl, Win32RenderingMode.Software],
+            GraphicsApi.OpenGL when rejected == GraphicsApi.Angle => [Win32RenderingMode.Wgl, Win32RenderingMode.Software],
+            GraphicsApi.OpenGL => [Win32RenderingMode.Wgl, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+            _ => [Win32RenderingMode.Software]
+        };
+        return Configure(builder, modes, version, adapters, preferred);
     }
 
-    private static AppBuilder Configure(AppBuilder builder, Win32RenderingMode[] modes, Version version)
+    internal static AppBuilder Configure(AppBuilder builder, Win32RenderingMode[] modes, Version version,
+        GraphicsAdapters adapters, GraphicsAdapter preferred)
     {
         if (version != null)
-            builder.With(new VulkanOptions
+        {
+            var options = new VulkanOptions
             {
                 VulkanInstanceCreationOptions = { VulkanVersion = version },
                 VulkanDeviceCreationOptions = { PreferDiscreteGpu = true }
-            });
-        return builder.UseWin32()
-            .With(new Win32PlatformOptions { RenderingMode = modes, UseCompositionSwapChain = true })
+            };
+            if (preferred != null)
+                options.VulkanInstanceCreationOptions.CustomGetProcAddressDelegate = adapters.GetProcAddress;
+            builder.With(options);
+        }
+        var win32 = new Win32PlatformOptions { RenderingMode = modes, UseCompositionSwapChain = true };
+        if (modes[0] == Win32RenderingMode.AngleEgl)
+            win32.GraphicsAdapterSelectionCallback = adapters.SelectAngle;
+        return builder.UseWin32().With(win32)
             .UseHarfBuzz()
             .UseSkia()
             .With(new SkiaOptions
@@ -50,126 +110,75 @@ internal static partial class DesktopGraphics
             });
     }
 
-    // A native crash can occur after device creation, during Skia setup or the first draw.
-    // Avalonia's rendering mode list can handle initialization errors but cannot catch a native crash.
-    private static Version CheckVulkan()
+    public Task<GraphicsDevices> GetDevices(GraphicsApi api)
     {
-        if (Environment.ProcessPath is not { } exe)
-            return null;
-
-        try
+        if (!devices.TryGetValue(api, out var result))
         {
-            var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
-            if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-                start.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
-            start.ArgumentList.Add(ProbeArgument);
-            start.ArgumentList.Add(string.Empty);
-            var timer = Stopwatch.StartNew();
-            return VulkanProbe.SelectVersion(ceiling =>
+            result = Task.Run(() =>
             {
-                if (timer.ElapsedMilliseconds >= ProbeTimeoutMs)
-                    return VulkanProbe.Failed;
-                start.ArgumentList[^1] = ceiling.ToString(CultureInfo.InvariantCulture);
-                using var probe = Process.Start(start);
-                if (probe == null)
-                    return VulkanProbe.Failed;
-                if (probe.WaitForExit((int)Math.Max(0, ProbeTimeoutMs - timer.ElapsedMilliseconds)))
-                    return probe.ExitCode;
-                probe.Kill();
-                Trace.TraceWarning("Vulkan probe timed out.");
-                return VulkanProbe.Failed;
+                if (api == GraphicsApi.Vulkan && Environment.GetEnvironmentVariable("REOSU_DISABLE_VULKAN") == "1")
+                    return new GraphicsDevices([], "Vulkan was disabled by REOSU_DISABLE_VULKAN.");
+                var check = GraphicsProbe.Run(api, null);
+                return new GraphicsDevices(check.Devices, check.Passed ? null : check.Error);
             });
+            devices.Add(api, result);
         }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException or NotSupportedException)
-        {
-            Trace.TraceWarning($"Vulkan probe failed: {e.Message}");
-        }
-        return null;
+        return result;
     }
 
-    [LibraryImport("vulkan-1.dll", EntryPoint = "vkEnumerateInstanceVersion")]
-    private static partial int EnumerateInstanceVersion(out uint apiVersion);
+    public Task<GraphicsStatus> GetStatus() => status.Task;
 
-    internal static bool TryRunProbe(string[] args, out int exitCode)
+    // Win32 may fall back again in the main process. Read its actual Skia context once.
+    internal void Observe(IRenderManager renderer)
     {
-        exitCode = VulkanProbe.Failed;
-        if (args is [ProbeArgument])
-            exitCode = VulkanProbe.Succeeded(Probe(VulkanProbe.MaxMinor)) ? 0 : 1;
-        else if (args is [ProbeArgument, var value] && int.TryParse(value, out var ceiling)
-                 && ceiling is >= 1 and <= VulkanProbe.MaxMinor)
-            exitCode = Probe(ceiling);
-        else
-            return false;
-        return true;
-    }
-
-    // Only the probe process initializes this minimal application. Do not load player settings or audio.
-    private static int Probe(int ceiling)
-    {
-        SetErrorMode(0x0001 | 0x0002); // SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
-        var failure = VulkanProbe.Failed;
-        try
+        renderer.InvokeInRender(context =>
         {
-            if (EnumerateInstanceVersion(out var api) != 0)
-                return VulkanProbe.Failed;
-            var minor = VulkanProbe.ChooseMinor(api, ceiling);
-            if (minor == 0)
-                return VulkanProbe.Failed;
-            // Only retry a managed failure during setup. A crash, hang or failed
-            // presentation disqualifies Vulkan for this launch.
-            failure = VulkanProbe.SetupFailed(minor);
-            Configure(AppBuilder.Configure<Application>(), [Win32RenderingMode.Vulkan], new Version(1, minor, 0))
-                .SetupWithoutStarting();
-            failure = VulkanProbe.Failed;
-            var window = new Window
+            try
             {
-                Width = 96, Height = 96, Position = new PixelPoint(-16000, -16000),
-                WindowDecorations = WindowDecorations.None, ShowActivated = false, ShowInTaskbar = false
-            };
-            window.Show();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            var handler = new ProbeVisual(timeout);
-            var compositor = ElementComposition.GetElementVisual(window).Compositor;
-            var visual = compositor.CreateCustomVisual(handler);
-            visual.Size = new Vector(96, 96);
-            ElementComposition.SetElementChildVisual(window, visual);
-            Dispatcher.UIThread.MainLoop(timeout.Token);
-            window.Close();
-            return handler.Ready ? VulkanProbe.Success(minor) : VulkanProbe.Failed;
-        }
-        catch (Exception e)
-        {
-            Trace.TraceWarning($"Vulkan initialization failed: {e.Message}");
-            return failure;
-        }
-    }
-
-    private sealed class ProbeVisual(CancellationTokenSource done) : CompositionCustomVisualHandler
-    {
-        private int frames;
-        public bool Ready { get; private set; }
-
-        public override void OnAnimationFrameUpdate() => Invalidate();
-
-        public override void OnRender(ImmediateDrawingContext context)
-        {
-            if (context.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) is not ISkiaSharpApiLeaseFeature feature)
-                return;
-            using var lease = feature.Lease();
-            if (lease.SkSurface?.Context?.Backend != GRBackend.Vulkan)
-                return;
-            lease.SkCanvas.Clear(SKColors.Black);
-            // A second draw exercises the swapchain after the first presentation.
-            if (++frames == 1)
-                RegisterForNextAnimationFrameUpdate();
-            else if (frames == 2)
-            {
-                Ready = true;
-                Dispatcher.UIThread.Post(done.Cancel);
+                var (api, gpu, id) = ReadBackend(context);
+                if (api != planned)
+                    apiError = $"{Label(planned)} could not initialize. Using {Label(api)}.";
+                if (requested != null && requested.Id != id)
+                    gpuError = $"{requested.Name} was not available at startup. Using {gpu}.";
+                var name = api == GraphicsApi.Vulkan ? $"Vulkan {version?.ToString(2)}" : Label(api);
+                status.TrySetResult(new GraphicsStatus(name, gpu, apiError, gpuError));
             }
-        }
+            catch (Exception e)
+            {
+                status.TrySetResult(new GraphicsStatus("Unknown", "Unknown", apiError ?? e.Message, gpuError));
+            }
+        });
     }
 
-    [LibraryImport("kernel32.dll")]
-    private static partial uint SetErrorMode(uint mode);
+    private (GraphicsApi, string, string) ReadBackend(ImmediateDrawingContext context)
+    {
+        if (context.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) is not ISkiaSharpApiLeaseFeature feature)
+            throw new InvalidOperationException("Skia did not expose a graphics context.");
+        using var lease = feature.Lease();
+        using var platform = lease.TryLeasePlatformGraphicsApi();
+        if (platform?.Context is IVulkanPlatformGraphicsContext vk)
+        {
+            var adapter = GraphicsAdapters.Describe(vk.Device.PhysicalDeviceHandle);
+            return (GraphicsApi.Vulkan, adapter.Name, adapter.Id);
+        }
+        if (platform?.Context is IGlContext gl)
+        {
+            var angle = gl.Version.Type == GlProfileType.OpenGLES;
+            return (angle ? GraphicsApi.Angle : GraphicsApi.OpenGL,
+                (angle ? adapters.Selected?.Name : null) ?? gl.GlInterface.Renderer ?? "System default", angle ? adapters.Selected?.Id : null);
+        }
+        if (lease.GrContext == null)
+            return (GraphicsApi.Software, "CPU", null);
+        return (lease.GrContext.Backend == GRBackend.Vulkan ? GraphicsApi.Vulkan : GraphicsApi.OpenGL, "System default", null);
+    }
+
+    internal static string Label(GraphicsApi api) => api switch
+    {
+        GraphicsApi.OpenGL => "OpenGL (WGL)",
+        GraphicsApi.Angle => "ANGLE (Direct3D 11)",
+        GraphicsApi.Software => "Software (CPU)",
+        _ => api.ToString()
+    };
+
+    internal static bool TryRunProbe(string[] args, out int exitCode) => GraphicsProbe.TryRun(args, out exitCode);
 }

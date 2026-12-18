@@ -34,6 +34,43 @@
                         </StackPanel>
                     </Expander.Header>
                     <StackPanel>
+                        <TextBlock Text="{Binding SettingsStore.Error}" IsVisible="{Binding !!SettingsStore.Error}"
+                                   TextWrapping="Wrap" Foreground="DarkOrange" Margin="0,0,0,8" />
+                        <StackPanel IsVisible="{Binding !!Graphics}" Spacing="8" Margin="0,0,0,12">
+                            <Grid ColumnDefinitions="108,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="3">
+                                <TextBlock VerticalAlignment="Center" Text="Graphics API" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="Graphics API"
+                                          ItemsSource="{Binding Graphics.Apis}"
+                                          SelectedItem="{Binding Graphics.Api, Mode=TwoWay}" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Opacity="0.8" TextWrapping="Wrap"
+                                           Text="{Binding Graphics.ActiveApi, StringFormat='In use · {0}'}" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" Foreground="DarkOrange"
+                                           IsVisible="{Binding !!Graphics.ApiError}" Text="{Binding Graphics.ApiError}" />
+                            </Grid>
+                            <Grid ColumnDefinitions="108,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="3">
+                                <TextBlock VerticalAlignment="Center" Text="GPU" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="GPU"
+                                          IsEnabled="{Binding Graphics.CanSelectGpu}"
+                                          ItemsSource="{Binding Graphics.Gpus}"
+                                          SelectedIndex="{Binding Graphics.GpuIndex, Mode=TwoWay}" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Opacity="0.8" TextWrapping="Wrap"
+                                           Text="{Binding Graphics.ActiveGpu, StringFormat='In use · {0}'}" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Opacity="0.8" TextWrapping="Wrap"
+                                           IsVisible="{Binding !!Graphics.GpuHint}" Text="{Binding Graphics.GpuHint}" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" TextWrapping="Wrap" Foreground="DarkOrange"
+                                           IsVisible="{Binding !!Graphics.GpuError}" Text="{Binding Graphics.GpuError}" />
+                            </Grid>
+                            <TextBlock Text="Graphics API and GPU changes take effect after restarting the player."
+                                       TextWrapping="Wrap" IsVisible="{Binding !Graphics.RestartPending}" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding Graphics.RestartPending}">
+                                <TextBlock Text="Restart the player to apply your graphics changes." FontWeight="SemiBold"
+                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Classes="accent" Content="Restart"
+                                        Command="{Binding RestartCommand}" />
+                            </Grid>
+                        </StackPanel>
                         <FlexPanel Wrap="Wrap" JustifyContent="FlexStart" ColumnSpacing="10" RowSpacing="4" AlignItems="Center">
                             <CheckBox IsChecked="{Binding StoryboardPlayerSetting.AllowLog}"
                                       Content="Allow storyboard core log" />
@@ -118,7 +155,10 @@
                                      Text="{Binding StoryboardPlayerSetting.ParallelUpdateObjectsLimitCount}" />
                         </FlexPanel>
 
-                        <Button Margin="0,10,0,0" Content="Save Settings" Command="{Binding SaveSettingCommand}" />
+                        <FlexPanel Margin="0,10,0,0" Wrap="Wrap" AlignItems="Center" RowSpacing="4" ColumnSpacing="10">
+                            <Button Content="Save Settings" Command="{Binding SaveSettingCommand}" />
+                            <TextBlock Text="Settings and volume save automatically." TextWrapping="Wrap" Opacity="0.8" />
+                        </FlexPanel>
                     </StackPanel>
                 </Expander>
 

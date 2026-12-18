@@ -38,6 +38,28 @@ public partial class PlayPageViewModel : PageViewModelBase
     [ObservableProperty]
     private float storyboardPlayTime;
 
+    public float PlaybackVolume
+    {
+        get => StoryboardPlayerSetting is { Muted: false } settings ? settings.Volume : 0;
+        set
+        {
+            if (StoryboardPlayerSetting == null || value == PlaybackVolume)
+                return;
+            StoryboardPlayerSetting.Volume = value;
+            StoryboardPlayerSetting.Muted = false;
+            ApplyVolume();
+        }
+    }
+
+    private void ApplyVolume()
+    {
+        if (AudioPlayer != null && StoryboardPlayerSetting != null)
+            AudioPlayer.Volume = PlaybackVolume;
+        OnPropertyChanged(nameof(PlaybackVolume));
+    }
+
+    partial void OnStoryboardPlayerSettingChanged(StoryboardPlayerSetting value) => ApplyVolume();
+
     public PlayPageViewModel(
         IDialogManager dialogManager,
         IStoryboardLoadDialog storyboardLoadDialog,
@@ -73,6 +95,7 @@ public partial class PlayPageViewModel : PageViewModelBase
             oldValue.PropertyChanged -= OnAudioPlayerPropertyChanged;
         if (newValue != null)
             newValue.PropertyChanged += OnAudioPlayerPropertyChanged;
+        ApplyVolume();
         PlaybackChanged?.Invoke();
     }
 
@@ -175,10 +198,13 @@ public partial class PlayPageViewModel : PageViewModelBase
         if (!AudioPlayer.IsAvaliable)
             return;
 
-        if (AudioPlayer.Volume <= 0)
-            AudioPlayer.Volume = 1;
-        else
-            AudioPlayer.Volume = 0;
+        if (StoryboardPlayerSetting == null)
+            return;
+        var wasAudible = PlaybackVolume > 0;
+        if (StoryboardPlayerSetting.Volume == 0)
+            StoryboardPlayerSetting.Volume = 1;
+        StoryboardPlayerSetting.Muted = wasAudible;
+        ApplyVolume();
     }
 
     [RelayCommand]

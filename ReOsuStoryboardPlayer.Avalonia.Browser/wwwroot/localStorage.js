@@ -6,7 +6,7 @@ if (!globalThis.LocalStorageInterop) {
                 return Promise.resolve(value);
             } catch (error) {
                 console.error(`Error loading from localStorage for key '${key}':`, error);
-                return Promise.resolve(null);
+                return Promise.reject(error);
             }
         }
 
@@ -16,7 +16,7 @@ if (!globalThis.LocalStorageInterop) {
                 return Promise.resolve();
             } catch (error) {
                 console.error(`Error saving to localStorage for key '${key}':`, error);
-                return Promise.resolve(null);
+                return Promise.reject(error);
             }
         }
 

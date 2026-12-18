@@ -15,6 +15,7 @@
         <InternalsVisibleTo Include="ReOsuStoryboardPlayer.Avalonia.Benchmarks" />
         <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
         <PackageReference Include="DirectNAot" Version="1.8.1" />
+        <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
         <PackageReference Include="Injectio" Version="$(InjectioVersion)" />
         <PackageReference Include="MessageBox.Avalonia" Version="12.1.0" />
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="$(MicrosoftExtensionsVersion)" />
