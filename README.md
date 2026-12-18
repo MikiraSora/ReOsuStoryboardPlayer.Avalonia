@@ -48,7 +48,7 @@ Set `REOSU_DISABLE_VULKAN=1` to skip Vulkan for a driver issue or a benchmark co
 
 On Vulkan and both Windows OpenGL backends (WGL and ANGLE), adjacent sprites in the same atlas can share a mesh across rotations, reflections and changes of scale. This path preserves draw order and requires **None** or **Low** filtering with antialiasing off.
 
-Windows starts with a 64 MiB Skia GPU cache budget. After uploading each map on Vulkan, the player sets the budget to the estimated size of its textures plus 64 MiB for temporary resources, capped at 512 MiB. This is a cache target. Textures still in use can exceed it.
+Windows starts with a 64 MiB Skia GPU cache budget. After uploading each map on Vulkan or WGL, the player sets the budget to the estimated size of its textures plus 64 MiB for temporary resources, capped at 512 MiB. This is a cache target. Textures still in use can exceed it.
 
 ### Full storyboard benchmark on Windows
 

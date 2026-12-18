@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.OpenGL;
 using Avalonia.Platform;
 using Avalonia.Skia;
 using Injectio.Attributes;
@@ -27,6 +28,19 @@ namespace ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 public class StoryboardLoader
 {
     public const long GpuCacheHeadroomBytes = 64L * 1024 * 1024;
+
+    private static bool UsesTextureBudget(ISkiaSharpApiLease lease, GRBackend backend)
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+        if (backend != GRBackend.OpenGL)
+            return backend == GRBackend.Vulkan;
+
+        // Inspect the active context once per upload, including after an API fallback.
+        // ANGLE exposes OpenGL ES and keeps the default budget.
+        using var platform = lease.TryLeasePlatformGraphicsApi();
+        return platform?.Context is IGlContext { Version.Type: GlProfileType.OpenGL };
+    }
 
     private readonly ILogger<StoryboardLoader> logger;
     private readonly IParameterManager parameterManager;
@@ -116,7 +130,7 @@ public class StoryboardLoader
                 return;
             }
 
-            var vulkan = OperatingSystem.IsWindows() && grContext.Backend == GRBackend.Vulkan;
+            var adjustBudget = UsesTextureBudget(apiLease, grContext.Backend);
             long textureBytes = 0;
             // Animation objects refer to a base name, but the loaded images are numbered frames.
             foreach (var sprite in resource.Textures)
@@ -132,11 +146,11 @@ public class StoryboardLoader
                     sprite.Image = textureImg;
                     img.Dispose();
                 }
-                if (vulkan)
+                if (adjustBudget)
                     textureBytes += (long)sprite.Source.Width * (long)sprite.Source.Height * 4;
             }
 
-            if (vulkan)
+            if (adjustBudget)
             {
                 // Live textures already count towards Skia's budget. Leave room for transient
                 // buffers and render targets, recalculating the limit when the map changes.
