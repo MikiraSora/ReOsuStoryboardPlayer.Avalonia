@@ -28,6 +28,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
     private PixelSize size;
     private bool immediate;
     private bool invalid;
+    private bool disposed;
     private Image[] images = [];
     private VkFence available;
     private VkFence[] frames = [];
@@ -42,17 +43,19 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         public VkSemaphore Ready;
     }
 
-    private VulkanWindowTarget(IVulkanPlatformGraphicsContext context, IVulkanKhrSurfacePlatformSurface window,
+    private VulkanWindowTarget(IVulkanPlatformGraphicsContext context, INativePlatformHandleSurface native,
         VulkanPresentation presentation)
     {
         this.context = context;
-        this.window = window;
         this.presentation = presentation;
         instance = new VkInstanceApi(new VkInstance(context.Instance.Handle));
         device = new VkDeviceApi(instance, new VkDevice(context.Device.Handle));
         physical = new VkPhysicalDevice(context.Device.PhysicalDeviceHandle);
         queue = new VkQueue(context.Device.MainQueueHandle);
         session = new Session(this);
+        var factory = context.TryGetFeature<IVulkanKhrSurfacePlatformSurfaceFactory>() ??
+                      throw new NotSupportedException("No Vulkan window surface factory.");
+        window = factory.CreateSurface(context, native);
     }
 
     private static readonly Lazy<VkResult> Loader = new(() => Vulkan.vkInitialize());
@@ -62,10 +65,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
     {
         Check(Loader.Value);
         using var current = context.EnsureCurrent();
-        var factory = context.TryGetFeature<IVulkanKhrSurfacePlatformSurfaceFactory>() ??
-                      throw new NotSupportedException("No Vulkan window surface factory.");
-        var window = factory.CreateSurface(context, native);
-        var target = new VulkanWindowTarget(context, window, presentation);
+        var target = new VulkanWindowTarget(context, native, presentation);
         try
         {
             target.Initialize();
@@ -209,6 +209,7 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         }
         catch
         {
+            invalid = true;
             current.Dispose();
             throw;
         }
@@ -248,7 +249,10 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
 
     public void Dispose()
     {
+        if (disposed)
+            return;
         using var current = context.EnsureCurrent();
+        disposed = true;
         if (swapchain.Handle != 0)
             device.vkDeviceWaitIdle();
         foreach (var image in images)
@@ -279,8 +283,19 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
 
         public void Dispose()
         {
+            var current = Current;
+            if (current == null)
+                return;
+            Current = null;
             try { target.Present(); }
-            finally { Current.Dispose(); }
+            catch
+            {
+                // A failed submission can leave a reset fence unsignaled.
+                // Never reuse that slot on the next compositor tick.
+                target.invalid = true;
+                throw;
+            }
+            finally { current.Dispose(); }
         }
     }
 }
