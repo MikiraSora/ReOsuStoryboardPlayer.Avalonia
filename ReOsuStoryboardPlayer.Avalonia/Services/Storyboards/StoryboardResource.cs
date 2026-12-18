@@ -24,6 +24,19 @@ public class StoryboardResource : IDisposable
         }
     }
 
+    // A common background is a tiny white texture stretched to fill the viewport.
+    // Inspect only small tiles while the packed pixels are still on the CPU.
+    internal const int MaxWhiteTileSide = 16;
+
+    private static bool IsWhiteTile(SKPixmap pixels, SKRect rect)
+    {
+        for (var y = (int)rect.Top; y < rect.Bottom; y++)
+        for (var x = (int)rect.Left; x < rect.Right; x++)
+            if (pixels.GetPixelColor(x, y) != SKColors.White)
+                return false;
+        return true;
+    }
+
     // Keep animation frames together, then fill the page with small sprites (e.g. glyphs).
     // One page, at most 16 MiB. Retain originals for mipmaps, cubic filtering and DrawImage.
     internal void PackFrames(HashSet<SpriteResource> frames, Action<SpriteResource> dispose)
@@ -73,6 +86,13 @@ public class StoryboardResource : IDisposable
             canvas.ResetMatrix();
             canvas.Translate(rect.Left, rect.Top);
             canvas.DrawRect(-1, -1, rect.Width + 2, rect.Height + 2, paint);
+        }
+        using var pixels = surface.PeekPixels();
+        foreach (var sprite in packed)
+        {
+            var rect = sprite.AtlasSource;
+            sprite.WhiteAtlasTile = pixels != null && rect.Width <= MaxWhiteTileSide &&
+                rect.Height <= MaxWhiteTileSide && IsWhiteTile(pixels, rect);
         }
         Atlas = new SpriteResource("Sprite atlas", surface.Snapshot(), dispose);
     }

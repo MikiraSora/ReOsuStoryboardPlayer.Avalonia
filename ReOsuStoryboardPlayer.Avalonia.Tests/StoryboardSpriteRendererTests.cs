@@ -70,8 +70,10 @@ public class StoryboardSpriteRendererTests
         Assert.Equal(SKColors.Yellow, bitmap.GetPixel(16, 2));
     }
 
-    [Fact]
-    public void ImageFallbackKeepsExactTintAcrossCacheEvictionsAndBlendChanges()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImageFallbackKeepsExactTintAcrossCacheEvictionsAndBlendChanges(bool counted)
     {
         using var resources = new StoryboardResource();
         resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
@@ -80,7 +82,7 @@ public class StoryboardSpriteRendererTests
         });
         using var bitmap = new SKBitmap(5, 5);
         using var canvas = new SKCanvas(bitmap);
-        using var renderer = new StoryboardSpriteRenderer();
+        using var renderer = new StoryboardSpriteRenderer(counted);
         // More distinct colors than the entire four-way cache, then repeat after eviction.
         for (var i = 0; i < 3200; i++)
         {
@@ -94,6 +96,102 @@ public class StoryboardSpriteRendererTests
             Assert.Equal(1, renderer.ImageCalls);
             Assert.Equal(color, bitmap.GetPixel(2, 2));
         }
+
+        var tint = new SKColor(70, 20, 90);
+        foreach (var additive in new[] { false, true, false })
+        {
+            var sprite = Sprite("white", 2, tint, additive);
+            sprite.Scale = new Vector(2, 1);
+            canvas.Clear(new SKColor(3, 4, 5));
+            renderer.Draw(canvas, [new StoryboardSprite(sprite)], resources, StoryboardFilterQuality.Low,
+                additive, SKRect.Create(5, 5));
+            Assert.Equal(additive ? new SKColor(73, 24, 95) : tint, bitmap.GetPixel(2, 2));
+
+            var white = SKColors.White.WithAlpha(additive ? (byte)128 : (byte)64);
+            sprite = Sprite("white", 2, white, additive);
+            sprite.Scale = new Vector(2, 1);
+            canvas.Clear(SKColors.Transparent);
+            renderer.Draw(canvas, [new StoryboardSprite(sprite)], resources, StoryboardFilterQuality.Low,
+                additive, SKRect.Create(5, 5));
+            Assert.Equal(white, bitmap.GetPixel(2, 2));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OpaqueBackgroundReplacesOnlyFullyCoveredLayersInsideFrame(bool counted)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["white"] = Solid("white", SKColors.White),
+            ["blue"] = Solid("blue", SKColors.Blue)
+        });
+        resources.PackFrames([], s => s.Image.Dispose());
+        using var bitmap = new SKBitmap(800, 480);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer(counted);
+        var back = Sprite("blue", 320, SKColors.White);
+        var cover = Sprite("white", 320, SKColors.Red);
+        back.Postion = cover.Postion = new Vector(320, 240);
+        back.Scale = cover.Scale = new Vector(330, 250);
+        var front = Sprite("white", 2, SKColors.Lime);
+
+        void Render(bool antialias = false)
+        {
+            canvas.Clear(SKColors.Black);
+            renderer.DrawFrame(canvas, Evaluate([back, cover, front]), resources,
+                StoryboardFilterQuality.Low, antialias, false, 800, 480);
+            Assert.Equal(SKColors.Black, bitmap.GetPixel(79, 2));
+            Assert.Equal(SKColors.Lime, bitmap.GetPixel(82, 2));
+        }
+
+        Render();
+        Assert.Equal(2, renderer.SpritesDrawn);
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(719, 479));
+        Render(true);
+        Assert.Equal(3, renderer.SpritesDrawn);
+        cover.IsAdditive = true;
+        Render();
+        Assert.Equal(SKColors.Magenta, bitmap.GetPixel(400, 240));
+        cover.IsAdditive = false;
+        cover.Color = new ByteVec4(255, 0, 0, 128);
+        Render();
+        Assert.InRange(bitmap.GetPixel(400, 240).Blue, (byte)126, (byte)128);
+        cover.Color = new ByteVec4(255, 0, 0, 255);
+        cover.Scale = new Vector(300, 250);
+        Render();
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(80, 240));
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(400, 240));
+        cover.ImageFilePath = "blue";
+        cover.Scale = back.Scale;
+        Render();
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(400, 240));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NarrowDiagonalCanMissClipDespiteOverlappingScreenBounds(bool counted)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["white"] = Solid("white", SKColors.White)
+        });
+        using var bitmap = new SKBitmap(12, 8);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer(counted);
+        var outside = Sprite("white", -5, SKColors.Blue);
+        var corner = Sprite("white", -1, SKColors.Red);
+        outside.Rotate = corner.Rotate = -System.MathF.PI / 4;
+        outside.Scale = corner.Scale = new Vector(20, 0.75f);
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, Evaluate([outside, corner]), resources, StoryboardFilterQuality.Low,
+            false, SKRect.Create(12, 8));
+        Assert.Equal(1, renderer.ImageCalls);
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(0, 0));
     }
 
     [Fact]

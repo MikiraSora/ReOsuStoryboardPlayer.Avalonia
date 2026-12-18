@@ -24,12 +24,22 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     private readonly Buffer batch;
     private readonly Buffer[] tails;
     private readonly SKPaint atlasPaint = new();
-    private readonly SKPaint imagePaint = new();
+    private readonly SKPaint imagePaint = new() { Color = SKColors.White };
     private bool imageAdditive;
     private bool atlasAdditive;
-    private SKColor? lastTint;
+    private byte imageAlpha = byte.MaxValue;
+    private bool antialiasImages;
+
+    private struct Tint
+    {
+        public SKColor Color;
+        public SKPaint Paint;
+        public bool Additive;
+        public bool Antialias;
+    }
+
     private const int TintsPerBucket = 4;
-    private readonly (SKColor Tint, SKColorFilter Filter)[] tints = new (SKColor, SKColorFilter)[256 * TintsPerBucket];
+    private readonly Tint[] tints = new Tint[256 * TintsPerBucket];
     private readonly SpriteMesh mesh = new();
 
     public StoryboardSpriteRenderer() : this(true) { }
@@ -48,7 +58,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         imagePaint.Dispose();
         atlasPaint.Dispose();
         foreach (var entry in tints)
-            entry.Filter?.Dispose();
+            entry.Paint?.Dispose();
     }
 
     public int AtlasCalls { get; private set; }
@@ -79,7 +89,11 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             var clipRect = SKRect.Create(-widescreenOffsetX, 0, storyboardWidth, storyboardHeight);
             canvas.ClipRect(clipRect);
 
-            Draw(canvas, objects, resources, quality, antialias, clipRect);
+            var start = !antialias && quality is (StoryboardFilterQuality.None or StoryboardFilterQuality.Low) &&
+                resources.Atlas?.Image != null ? DrawBackground(canvas, objects, resources, clipRect) : 0;
+            Draw(canvas, objects[start..], resources, quality, antialias, clipRect);
+            if (start != 0)
+                SpritesDrawn++;
         }
         finally
         {
@@ -87,12 +101,49 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         }
     }
 
+    // Only inspect the first few layers. Do not scan thousands of particles per frame.
+    // A fully opaque white tile with SrcOver can replace all earlier draws inside the clip.
+    private static int DrawBackground(SKCanvas canvas, ReadOnlySpan<StoryboardSprite> objects,
+        StoryboardResource resources, SKRect clip)
+    {
+        for (var i = Math.Min(objects.Length, 16) - 1; i >= 0; i--)
+        {
+            ref readonly var obj = ref objects[i];
+            if (obj.Color.W != byte.MaxValue || obj.IsAdditive || obj.Rotate != 0 ||
+                obj.Scale.X * StoryboardResource.MaxWhiteTileSide < clip.Width ||
+                obj.Scale.Y * StoryboardResource.MaxWhiteTileSide < clip.Height ||
+                !obj.OriginOffset.X.IsZero || !obj.OriginOffset.Y.IsZero || obj.ImageFilePath == null)
+                continue;
+
+            var sprite = resources.GetSprite(obj.ImageFilePath);
+            if (sprite is not { WhiteAtlasTile: true, Image: not null } || !canvas.IsClipRect)
+                continue;
+
+            var w = sprite.AtlasSource.Width * obj.Scale.X * 0.5f;
+            var h = sprite.AtlasSource.Height * obj.Scale.Y * 0.5f;
+            // Skia expands the local clip bounds for conservative rejection.
+            var bounds = canvas.LocalClipBounds;
+            if (!(float.IsFinite(w) && float.IsFinite(h) &&
+                obj.Position.X - w < bounds.Left && obj.Position.X + w > bounds.Right &&
+                obj.Position.Y - h < bounds.Top && obj.Position.Y + h > bounds.Bottom))
+                continue;
+
+            canvas.DrawColor(new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z));
+            return i + 1;
+        }
+        return 0;
+    }
+
     public void Draw(SKCanvas canvas, ReadOnlySpan<StoryboardSprite> objects, StoryboardResource resources,
         StoryboardFilterQuality quality, bool antialias, SKRect clip)
     {
         AtlasCalls = MeshCalls = ImageCalls = SpritesDrawn = 0;
         var sampling = quality.ToSamplingOptions();
-        imagePaint.IsAntialias = antialias;
+        if (antialiasImages != antialias)
+        {
+            antialiasImages = antialias;
+            imagePaint.IsAntialias = antialias;
+        }
         var atlas = !antialias && quality is (StoryboardFilterQuality.None or StoryboardFilterQuality.Low)
             ? resources.Atlas?.Image : null;
         string lastPath = null;
@@ -157,17 +208,12 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             var sy = obj.IsVerticalFlip ? -obj.Scale.Y : obj.Scale.Y;
             var ox = obj.OriginOffset.X.IsZero ? halfWidth : source.Width * ((sx < 0 ? obj.OriginOffset.X : -obj.OriginOffset.X) - 0.5f);
             var oy = obj.OriginOffset.Y.IsZero ? halfHeight : source.Height * ((sy < 0 ? -obj.OriginOffset.Y : obj.OriginOffset.Y) - 0.5f);
+            var (rotationSin, rotationCos) = antialias || obj.Rotate == 0 ? (0f, 1f) : MathF.SinCos(obj.Rotate);
             if (!antialias && (obj.Rotate != 0 || (sx != sy && current != atlas)) &&
-                !clip.Contains(obj.Position.X, obj.Position.Y))
-            {
-                // Every rotated corner is within the sum of its unrotated axis extents.
-                var dx = MathF.Max(MathF.Abs(ox), MathF.Abs(ox + source.Width)) * MathF.Abs(sx);
-                var dy = MathF.Max(MathF.Abs(oy), MathF.Abs(oy + source.Height)) * MathF.Abs(sy);
-                var radius = dx + dy;
-                if (obj.Position.X + radius < clip.Left || obj.Position.Y + radius < clip.Top ||
-                    obj.Position.X - radius > clip.Right || obj.Position.Y - radius > clip.Bottom)
-                    continue;
-            }
+                !clip.Contains(obj.Position.X, obj.Position.Y) &&
+                IsOutside(clip, obj.Position.X, obj.Position.Y, rotationSin, rotationCos,
+                    ox * sx, oy * sy, halfWidth * sx, halfHeight * sy))
+                continue;
             var color = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
@@ -234,9 +280,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             }
             else
             {
-                var (s, c) = MathF.SinCos(obj.Rotate);
-                sin = sx * s;
-                cos = sx * c;
+                sin = sx * rotationSin;
+                cos = sx * rotationCos;
                 x += cos * ox - sin * oy;
                 y += sin * ox + cos * oy;
             }
@@ -255,6 +300,29 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             Flush(canvas, image, sampling, additive, count);
         if (mesh.Count > 0)
             FlushMesh(canvas, atlas, sampling, additive);
+    }
+
+    // A rotated sprite can be separated from the clip on a screen axis or on
+    // one of its own axes. Test the latter too for long, narrow sprites.
+    private static bool IsOutside(SKRect clip, float x, float y, float sin, float cos,
+        float left, float top, float negativeHalfWidth, float negativeHalfHeight)
+    {
+        var width = MathF.Abs(negativeHalfWidth);
+        var height = MathF.Abs(negativeHalfHeight);
+        var offsetX = left - negativeHalfWidth;
+        var offsetY = top - negativeHalfHeight;
+        var dx = (x - clip.MidX) + (cos * offsetX - sin * offsetY);
+        var dy = (y - clip.MidY) + (sin * offsetX + cos * offsetY);
+        var c = MathF.Abs(cos);
+        var s = MathF.Abs(sin);
+        var clipX = clip.Width * 0.5f;
+        var clipY = clip.Height * 0.5f;
+        // Keep boundary cases for Skia, including near-axis rotations.
+        var guard = 1 + (width + height + MathF.Abs(offsetX) + MathF.Abs(offsetY)) * 0.0005f;
+        return MathF.Abs(dx) > clipX + width * c + height * s + guard ||
+               MathF.Abs(dy) > clipY + width * s + height * c + guard ||
+               MathF.Abs(dx * cos + dy * sin) > width + clipX * c + clipY * s + guard ||
+               MathF.Abs(dy * cos - dx * sin) > height + clipX * s + clipY * c + guard;
     }
 
     private void FlushMesh(SKCanvas canvas, SKImage atlas, SKSamplingOptions sampling, bool additive)
@@ -304,52 +372,69 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 SKBlendMode.Modulate, sampling, atlasPaint);
     }
 
-    // Similar tints often alternate within a frame. Keep a short, most-recent-first
-    // list per hash so a collision doesn't recreate both native filters on every draw.
-    private SKColorFilter GetTint(SKColor color)
+    // Keep four recent paints per bucket. The native paint owns its filter
+    // and can replace it without allocating another paint when evicted.
+    private SKPaint ImagePaint(SKColor color, bool additive)
     {
+        if (((uint)color & 0x00ffffffu) == 0x00ffffffu)
+        {
+            if (imageAlpha != color.Alpha)
+            {
+                imagePaint.Color = color;
+                imageAlpha = color.Alpha;
+            }
+            if (imageAdditive != additive)
+            {
+                imagePaint.BlendMode = additive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
+                imageAdditive = additive;
+            }
+            return imagePaint;
+        }
+
         var hash = (int)(unchecked((uint)color * 0x9e3779b9u) >> 24);
         var bucket = tints.AsSpan(hash * TintsPerBucket, TintsPerBucket);
         var index = 0;
-        while (index < bucket.Length && bucket[index].Tint != color)
+        while (index < bucket.Length && bucket[index].Color != color)
             index++;
 
-        SKColorFilter filter;
         if (index == bucket.Length)
         {
-            filter = SKColorFilter.CreateBlendMode(color, SKBlendMode.Modulate);
-            bucket[--index].Filter?.Dispose();
+            ref var tail = ref bucket[--index];
+            tail.Paint ??= new SKPaint { Color = SKColors.White };
+            if (counted)
+                SkiaBatch.SetModulation(tail.Paint, color);
+            else
+            {
+                using var filter = SKColorFilter.CreateBlendMode(color, SKBlendMode.Modulate);
+                tail.Paint.ColorFilter = filter;
+            }
+            tail.Color = color;
         }
-        else
+        if (index != 0)
         {
-            filter = bucket[index].Filter;
-            if (index == 0)
-                return filter;
+            var match = bucket[index];
+            for (; index > 0; index--)
+                bucket[index] = bucket[index - 1];
+            bucket[0] = match;
         }
-        for (; index > 0; index--)
-            bucket[index] = bucket[index - 1];
-        bucket[0] = (color, filter);
-        return filter;
+        ref var tint = ref bucket[0];
+        if (tint.Additive != additive)
+        {
+            tint.Paint.BlendMode = additive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
+            tint.Additive = additive;
+        }
+        if (tint.Antialias != antialiasImages)
+        {
+            tint.Paint.IsAntialias = antialiasImages;
+            tint.Antialias = antialiasImages;
+        }
+        return tint.Paint;
     }
 
     private void DrawImage(SKCanvas canvas, SKImage image, in StoryboardSprite obj, SKSamplingOptions sampling,
         SKColor color, float ox, float oy, float sx, float sy)
     {
-        if (imageAdditive != obj.IsAdditive)
-        {
-            imagePaint.BlendMode = obj.IsAdditive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
-            imageAdditive = obj.IsAdditive;
-        }
-        if (lastTint != color)
-        {
-            var white = color.Red == 255 && color.Green == 255 && color.Blue == 255;
-            var wasWhite = lastTint is { Red: 255, Green: 255, Blue: 255 };
-            if (white || wasWhite || lastTint == null)
-                imagePaint.Color = white ? color : SKColors.White;
-            if (!white || !wasWhite)
-                imagePaint.ColorFilter = white ? null : GetTint(color);
-            lastTint = color;
-        }
+        var paint = ImagePaint(color, obj.IsAdditive);
         canvas.Save();
         try
         {
@@ -357,7 +442,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             if (obj.Rotate != 0)
                 canvas.RotateRadians(obj.Rotate);
             canvas.Scale(sx, sy);
-            canvas.DrawImage(image, ox, oy, sampling, imagePaint);
+            canvas.DrawImage(image, ox, oy, sampling, paint);
         }
         finally
         {

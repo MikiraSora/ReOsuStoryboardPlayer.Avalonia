@@ -64,6 +64,37 @@ internal static unsafe partial class SkiaBatch
         }
     }
 
+    // The paint retains the native filter. Reuse the paint on cache misses
+    // without allocating and registering a temporary SKColorFilter wrapper.
+    internal static void SetModulation(SKPaint paint, SKColor tint)
+    {
+        ObjectDisposedException.ThrowIf(paint.Handle == 0, paint);
+        var filter = CreateFilter((uint)tint, SKBlendMode.Modulate);
+        if (filter == 0)
+            throw new InvalidOperationException("Cannot create a Skia color filter.");
+        try
+        {
+            SetColorFilter(paint.Handle, filter);
+        }
+        finally
+        {
+            UnrefFilter(filter);
+            GC.KeepAlive(paint);
+        }
+    }
+
+    [LibraryImport("libSkiaSharp", EntryPoint = "sk_colorfilter_new_mode")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial nint CreateFilter(uint color, SKBlendMode mode);
+
+    [LibraryImport("libSkiaSharp", EntryPoint = "sk_paint_set_colorfilter")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial void SetColorFilter(nint paint, nint filter);
+
+    [LibraryImport("libSkiaSharp", EntryPoint = "sk_colorfilter_unref")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial void UnrefFilter(nint filter);
+
     [LibraryImport("libSkiaSharp", EntryPoint = "sk_canvas_draw_atlas")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     private static partial void DrawAtlas(nint canvas, nint image, SKRotationScaleMatrix* transforms,

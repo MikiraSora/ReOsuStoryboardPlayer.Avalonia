@@ -14,6 +14,7 @@ public class SpriteResource(string name, SKImage image, Action<SpriteResource> d
         {
             field = value;
             Source = Bounds(value);
+            WhiteAtlasTile = false;
         }
     } = image;
 
@@ -21,6 +22,7 @@ public class SpriteResource(string name, SKImage image, Action<SpriteResource> d
     private static SKRect Bounds(SKImage image) =>
         image == null ? default : SKRect.Create(image.Width, image.Height);
 
+    internal bool WhiteAtlasTile { get; set; }
     internal SKRect AtlasSource { get; set; }
 
     public void Dispose()
