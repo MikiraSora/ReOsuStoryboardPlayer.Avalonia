@@ -50,6 +50,16 @@ Windows starts with a 64 MiB Skia GPU cache budget. After uploading each map on 
 
 ### Full storyboard benchmark on Windows
 
+For playback through the window compositor and GPU presentation path, pass a directory and position in milliseconds for each sample.
+
+```powershell
+dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- --window "D:\Songs\My beatmap" 30000 "D:\Songs\My beatmap" 176366
+```
+
+`--window` holds the clock fixed. `--window-live` advances it at playback speed during the measurement. Both render a 1904 × 984 window outside the desktop with the performance overlay enabled. Each sample warms up for 1.2 seconds before counting storyboard frames over 2.4 seconds. Check the reported API, GPU and actual pixel size. The result measures uncapped playback throughput and can exceed the visible display rate.
+
+For an offscreen render of the entire storyboard, specify the CSV output file.
+
 ```powershell
 dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- "D:\Songs\My beatmap" frames.csv
 ```

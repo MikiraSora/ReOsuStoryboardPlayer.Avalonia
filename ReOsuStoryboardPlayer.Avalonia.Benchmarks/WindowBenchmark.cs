@@ -18,12 +18,12 @@ namespace ReOsuStoryboardPlayer.Avalonia.Benchmarks;
 // fixed audio position gives both backends exactly the same sprites every frame.
 internal static class WindowBenchmark
 {
-    public static int Run(string[] args)
+    public static int Run(string[] args, bool live)
     {
         if (args.Length == 0 || args.Length % 2 != 0 || args.Chunk(2).Any(pair =>
                 !Directory.Exists(pair[0]) || !int.TryParse(pair[1], out var ms) || ms < 0))
         {
-            Console.Error.WriteLine("Usage: Benchmarks --window <beatmap directory> <position-ms> [...]");
+            Console.Error.WriteLine("Usage: Benchmarks (--window | --window-live) <beatmap directory> <position-ms> [...]");
             return 2;
         }
 
@@ -49,7 +49,7 @@ internal static class WindowBenchmark
                         Console.WriteLine($"Backend={status.Api} GPU={status.Gpu} Direct={presentation.Direct} " +
                                           $"{status.ApiError} {status.GpuError}");
                         foreach (var pair in args.Chunk(2))
-                            await Measure(app, window, pair[0], int.Parse(pair[1]));
+                            await Measure(app, window, pair[0], int.Parse(pair[1]), live);
                         lifetime.Shutdown(0);
                     }
                     catch (Exception e)
@@ -62,13 +62,13 @@ internal static class WindowBenchmark
         });
     }
 
-    private static async Task Measure(App app, Window window, string path, int position)
+    private static async Task Measure(App app, Window window, string path, int position, bool live)
     {
         var folder = await app.TopLevel.StorageProvider.TryGetFolderFromPathAsync(Path.GetFullPath(path));
         var dir = await AvaloniaStorageProviderFileSystemBuilder.LoadFromAvaloniaStorageFolder(folder);
         using var sb = await app.RootServiceProvider.GetRequiredService<StoryboardLoader>().LoadStoryboard(dir)
             ?? throw new InvalidOperationException("No storyboard loaded.");
-        using var clock = new FixedClock(position);
+        using var clock = new PlaybackClock(position);
         var player = new StoryboardPlayer
         {
             StoryboardInstance = sb, AudioPlayer = clock,
@@ -81,6 +81,8 @@ internal static class WindowBenchmark
             await Task.Delay(1200);
             var initial = clock.Samples;
             var start = Stopwatch.GetTimestamp();
+            if (live)
+                clock.AdvanceFrom(start);
             await Task.Delay(2400);
             var elapsed = Stopwatch.GetElapsedTime(start);
             var samples = clock.Samples - initial;
@@ -99,9 +101,12 @@ internal static class WindowBenchmark
         }
     }
 
-    private sealed class FixedClock(int ms) : IAudioPlayer
+    private sealed class PlaybackClock(int ms) : IAudioPlayer
     {
         private int samples;
+        private long origin;
+        private readonly TimeSpan position = TimeSpan.FromMilliseconds(ms);
+        public void AdvanceFrom(long timestamp) => Volatile.Write(ref origin, timestamp);
         public int Samples => Volatile.Read(ref samples);
         public TimeSpan CurrentTime
         {
@@ -109,10 +114,11 @@ internal static class WindowBenchmark
             {
                 // The render thread samples the playback clock once per new frame.
                 Volatile.Write(ref samples, samples + 1);
-                return TimeSpan.FromMilliseconds(ms);
+                var start = Volatile.Read(ref origin);
+                return start == 0 ? position : position + Stopwatch.GetElapsedTime(start);
             }
         }
-        public TimeSpan Duration => TimeSpan.FromMilliseconds(ms + 1L);
+        public TimeSpan Duration => position + TimeSpan.FromSeconds(3);
         public TimeSpan LeadIn => default;
         public bool IsPlaying => true;
         public bool IsAvaliable => true;
