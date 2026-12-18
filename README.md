@@ -22,11 +22,21 @@ Windows: [x64](https://mikirasora.github.io/ReOsuStoryboardPlayer.Avalonia/downl
 
 Playback follows the platform refresh rate by default. In **Player Settings**, uncheck **Sync to display refresh rate** to set a playback FPS limit.
 
-On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. This removes Avalonia's timer delay and disables the WGL swap interval where supported.
+On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allow. This removes Avalonia's timer delay. Vulkan presentation still depends on the swapchain modes supported by the driver. The OpenGL fallback disables the WGL swap interval where supported.
 
 In the single-threaded browser build, `0` schedules additional rendering between browser animation frames while the page is visible. The browser decides when to present the result. This mode can increase CPU and GPU usage. Positive limits use the regular browser animation loop. Android playback follows the platform scheduler.
 
-Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
+Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports the active Skia backend, storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
+
+### Windows graphics backend
+
+The player and GPU benchmark prefer Vulkan on a compatible discrete GPU. At startup, a separate process tests Vulkan by drawing two frames in a small offscreen window. If it fails, crashes or takes longer than four seconds, the main process skips Vulkan. The fallback order is native OpenGL (WGL), ANGLE, then software rendering. Both WGL and ANGLE appear as `OpenGL` in Skia.
+
+To skip the startup probe and Vulkan for a driver issue or a benchmark comparison, set `REOSU_DISABLE_VULKAN=1` in the launching process. Remove the variable to restore automatic selection. The probe runs only at startup and does not recover a device lost during playback.
+
+On Vulkan, adjacent sprites in the same atlas can share a mesh across rotations, reflections and changes of scale. This path preserves draw order and requires **None** or **Low** filtering with antialiasing off.
+
+Windows starts with a 64 MiB Skia GPU cache budget. After uploading each map on Vulkan, the player sets the budget to the estimated size of its textures plus 64 MiB for temporary resources, capped at 512 MiB. This is a cache target. Textures still in use can exceed it.
 
 ### Full storyboard benchmark on Windows
 
@@ -35,7 +45,7 @@ dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- "D:
 ```
 
 The runner opens a desktop window to acquire the Skia GPU context. Keep the window visible until it exits.
-On Windows the player tries native OpenGL (WGL), then ANGLE and software rendering. The benchmark requires a GPU.
+The benchmark requires a GPU. Check the `GPU=` line to confirm which backend ran.
 It renders every sample at `frame * 1000 / 60` ms from zero through the audio duration or the last storyboard event, whichever ends later.
 Rendering runs uncapped on a 1920 × 1009 offscreen surface with linear filtering, automatic widescreen selection and antialiasing off. Audio stays silent. Normal playback keeps its audio clock.
 

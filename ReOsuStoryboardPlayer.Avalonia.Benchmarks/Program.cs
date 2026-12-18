@@ -27,6 +27,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is [Desktop.DesktopGraphics.ProbeArgument])
+            return Desktop.DesktopGraphics.Probe();
+
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (args is ["--core", var csv, _, ..] && Path.GetExtension(csv).Equals(".csv", StringComparison.OrdinalIgnoreCase))
             return ScriptBenchmark.Run(csv, args[2..], Rate);
@@ -129,7 +132,7 @@ internal static class Program
     {
         using var surface = SKSurface.Create(gpu, false, new SKImageInfo(Width, Height, SKColorType.Bgra8888, SKAlphaType.Premul))
             ?? throw new InvalidOperationException("Cannot create offscreen surface.");
-        using var renderer = new StoryboardSpriteRenderer();
+        using var renderer = new StoryboardSpriteRenderer(backend: gpu.Backend);
         var canvas = surface.Canvas;
         var updater = sb.Updater;
         using var producer = serial ? null : new FrameProducer(updater, samples, Rate);

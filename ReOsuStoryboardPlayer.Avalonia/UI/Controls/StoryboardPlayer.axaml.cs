@@ -202,7 +202,7 @@ public partial class StoryboardPlayer : UserControl
     {
         public static readonly object Detach = new();
         public static readonly object Suspend = new();
-        private readonly StoryboardSpriteRenderer renderer = new();
+        private StoryboardSpriteRenderer renderer;
         private readonly StoryboardFrame frame = new();
         private Playback state;
         private PlaybackFrameLimiter frameLimiter;
@@ -217,7 +217,7 @@ public partial class StoryboardPlayer : UserControl
                 RestorePacing();
                 if (message == Suspend)
                     return;
-                renderer.Dispose();
+                renderer?.Dispose();
                 return;
             }
             state = (Playback)message;
@@ -246,6 +246,8 @@ public partial class StoryboardPlayer : UserControl
                 return;
 
             using var lease = leaseFeature.Lease();
+            // The actual Skia backend may differ from the first choice on startup.
+            renderer ??= new StoryboardSpriteRenderer(backend: lease.SkSurface?.Context?.Backend);
             var playing = state.Audio?.IsPlaying == true;
             if (pacingDirty || (pacingActive && !playing))
             {
@@ -300,7 +302,7 @@ public partial class StoryboardPlayer : UserControl
 
             var text = $"FPS  {sample.Fps:F1}    Avg frame  {sample.FrameMs:F2} ms\n" +
                        $"Update  {sample.UpdateMs:F2} ms    Draw  {sample.DrawMs:F2} ms\n" +
-                       $"Sprites  {renderer.SpritesDrawn}    Size  {EffectiveSize.X:F0} × {EffectiveSize.Y:F0}";
+                       $"Sprites  {renderer.SpritesDrawn}    Size  {EffectiveSize.X:F0} × {EffectiveSize.Y:F0}    {renderer.Backend?.ToString() ?? "CPU"}";
 #if DEBUG
             var objects = state.Updater.UpdatingStoryboardObjects;
             text += $"\nObjects  {objects.Count}    Commands  {objects.Sum(x => x.ExecutedCommands.Count)}";

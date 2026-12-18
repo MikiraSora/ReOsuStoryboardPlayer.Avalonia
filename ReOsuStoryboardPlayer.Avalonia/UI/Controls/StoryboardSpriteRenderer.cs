@@ -40,13 +40,17 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
     private const int TintsPerBucket = 4;
     private readonly Tint[] tints = new Tint[256 * TintsPerBucket];
-    private readonly SpriteMesh mesh = new();
+    private readonly SpriteMesh mesh;
+    private readonly bool vulkan;
 
-    public StoryboardSpriteRenderer() : this(true) { }
+    public GRBackend? Backend { get; }
 
-    internal StoryboardSpriteRenderer(bool useCountedBatches)
+    internal StoryboardSpriteRenderer(bool useCountedBatches = true, GRBackend? backend = null)
     {
+        Backend = backend;
+        vulkan = backend == GRBackend.Vulkan;
         counted = useCountedBatches && SkiaBatch.IsSupported;
+        mesh = new SpriteMesh(vulkan && counted ? 2048 : 256);
         capacity = counted ? 4096 : 1024;
         batch = new Buffer(capacity);
         tails = counted ? null : new Buffer[capacity];
@@ -218,9 +222,11 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
             // also ignores antialiasing at the edges of individual quads.
-            // Keep a run of the same sprite together even when some instances are square.
-            var useMesh = obj.Rotate == 0 && current == atlas &&
-                (sx != sy || (mesh.Count > 0 && texture == meshTexture));
+            // On Vulkan keep a mixed run on one mesh pipeline, even across atlas tiles.
+            // Uniform particle runs still take the cheaper DrawAtlas path.
+            var useMesh = current == atlas && (vulkan
+                ? sx != sy || (mesh.Count > 0 && additive == obj.IsAdditive)
+                : obj.Rotate == 0 && (sx != sy || (mesh.Count > 0 && texture == meshTexture)));
             if (mesh.Count > 0 && (!useMesh || additive != obj.IsAdditive))
                 FlushMesh(canvas, atlas, sampling, additive);
 
@@ -233,18 +239,26 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 }
                 if (useMesh)
                 {
-                    var left = obj.Position.X + ox * sx;
-                    var top = obj.Position.Y + oy * sy;
-                    var right = left + source.Width * sx;
-                    var bottom = top + source.Height * sy;
-                    if (Math.Min(left, right) >= clip.Right || Math.Max(left, right) <= clip.Left ||
-                        Math.Min(top, bottom) >= clip.Bottom || Math.Max(top, bottom) <= clip.Top)
-                        continue;
+                    if (obj.Rotate == 0)
+                    {
+                        var left = obj.Position.X + ox * sx;
+                        var top = obj.Position.Y + oy * sy;
+                        var right = left + source.Width * sx;
+                        var bottom = top + source.Height * sy;
+                        if (Math.Min(left, right) >= clip.Right || Math.Max(left, right) <= clip.Left ||
+                            Math.Min(top, bottom) >= clip.Bottom || Math.Max(top, bottom) <= clip.Top)
+                            continue;
+                        mesh.Add(source, color, left, top, right, bottom);
+                    }
+                    else
+                    {
+                        mesh.AddRotated(source, color, obj.Position.X, obj.Position.Y, rotationSin, rotationCos,
+                            ox * sx, oy * sy, (ox + source.Width) * sx, (oy + source.Height) * sy);
+                    }
 
                     meshTexture = texture;
                     additive = obj.IsAdditive;
-                    mesh.Add(source, color, left, top, right, bottom);
-                    if (mesh.Count == SpriteMesh.Capacity)
+                    if (mesh.Count == mesh.Capacity)
                         FlushMesh(canvas, atlas, sampling, additive);
                     continue;
                 }

@@ -26,6 +26,8 @@ namespace ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 [RegisterSingleton<StoryboardLoader>]
 public class StoryboardLoader
 {
+    public const long GpuCacheHeadroomBytes = 64L * 1024 * 1024;
+
     private readonly ILogger<StoryboardLoader> logger;
     private readonly IParameterManager parameterManager;
     private readonly IPlatform platform;
@@ -114,20 +116,35 @@ public class StoryboardLoader
                 return;
             }
 
+            var vulkan = OperatingSystem.IsWindows() && grContext.Backend == GRBackend.Vulkan;
+            long textureBytes = 0;
             // Animation objects refer to a base name, but the loaded images are numbered frames.
             foreach (var sprite in resource.Textures)
             {
                 var img = sprite.Image;
-                if (img == null || img.IsTextureBacked)
+                if (img == null)
                     continue;
-                var textureImg = img.ToTextureImage(grContext);
-                if (textureImg == null)
-                    continue;
-                sprite.Image = textureImg;
-                img.Dispose();
+                if (!img.IsTextureBacked)
+                {
+                    var textureImg = img.ToTextureImage(grContext);
+                    if (textureImg == null)
+                        continue;
+                    sprite.Image = textureImg;
+                    img.Dispose();
+                }
+                if (vulkan)
+                    textureBytes += (long)sprite.Source.Width * (long)sprite.Source.Height * 4;
             }
 
-            logger.LogInformationEx("rebuild skimage resources done");
+            if (vulkan)
+            {
+                // Live textures already count towards Skia's budget. Leave room for transient
+                // buffers and render targets, recalculating the limit when the map changes.
+                const long maxBudget = 512L * 1024 * 1024;
+                grContext.SetResourceCacheLimit(Math.Min(textureBytes + GpuCacheHeadroomBytes, maxBudget));
+            }
+
+            logger.LogInformationEx($"Uploaded storyboard textures using {grContext.Backend}.");
         });
 
         logger.LogInformationEx("BuildStoryboardResource() successfully");

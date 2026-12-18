@@ -6,9 +6,9 @@ namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 
 // DrawAtlas only accepts uniform scale. A pair of triangles also supports
 // independent X/Y scale and reflections, with one tint per sprite.
-internal sealed class SpriteMesh : IDisposable
+internal sealed class SpriteMesh(int capacity) : IDisposable
 {
-    public const int Capacity = 256;
+    public int Capacity => batch.Positions.Length / 4;
     private sealed class Buffer
     {
         public readonly SKPoint[] Positions;
@@ -32,8 +32,8 @@ internal sealed class SpriteMesh : IDisposable
         }
     }
 
-    private readonly Buffer batch = new(Capacity);
-    private readonly Buffer[] tails = new Buffer[BitOperations.Log2(Capacity)];
+    private readonly Buffer batch = new(capacity);
+    private readonly Buffer[] tails = new Buffer[BitOperations.Log2((uint)capacity)];
     private readonly SKPaint paint = new();
     private SKImage atlas;
     private SKSamplingOptions sampling;
@@ -43,18 +43,37 @@ internal sealed class SpriteMesh : IDisposable
     public void Add(SKRect source, SKColor color, float left, float top, float right, float bottom)
     {
         var positions = batch.Positions;
-        var texture = batch.Texture;
-        var colors = batch.Colors;
-        var i = Count++ * 4;
+        var i = AddTexture(source, color);
         positions[i] = new SKPoint(left, top);
         positions[i + 1] = new SKPoint(right, top);
         positions[i + 2] = new SKPoint(left, bottom);
         positions[i + 3] = new SKPoint(right, bottom);
+    }
+
+    public void AddRotated(SKRect source, SKColor color, float x, float y, float sin, float cos,
+        float left, float top, float right, float bottom)
+    {
+        var positions = batch.Positions;
+        var i = AddTexture(source, color);
+        positions[i] = Rotate(left, top);
+        positions[i + 1] = Rotate(right, top);
+        positions[i + 2] = Rotate(left, bottom);
+        positions[i + 3] = Rotate(right, bottom);
+
+        SKPoint Rotate(float u, float v) => new(x + (cos * u - sin * v), y + (sin * u + cos * v));
+    }
+
+    private int AddTexture(SKRect source, SKColor color)
+    {
+        var texture = batch.Texture;
+        var colors = batch.Colors;
+        var i = Count++ * 4;
         texture[i] = new SKPoint(source.Left, source.Top);
         texture[i + 1] = new SKPoint(source.Right, source.Top);
         texture[i + 2] = new SKPoint(source.Left, source.Bottom);
         texture[i + 3] = new SKPoint(source.Right, source.Bottom);
         colors[i] = colors[i + 1] = colors[i + 2] = colors[i + 3] = color;
+        return i;
     }
 
     public void Draw(SKCanvas canvas, SKImage image, SKSamplingOptions options, bool additive, bool counted)
