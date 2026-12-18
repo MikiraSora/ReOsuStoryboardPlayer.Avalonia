@@ -5,6 +5,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.OpenGL.Egl;
 using Avalonia.Rendering.Composition;
 using Avalonia.Skia;
 using Avalonia.VisualTree;
@@ -260,7 +261,13 @@ public partial class StoryboardPlayer : UserControl
 
             using var lease = leaseFeature.Lease();
             // The actual Skia backend may differ from the first choice on startup.
-            renderer ??= new StoryboardSpriteRenderer(backend: lease.SkSurface?.Context?.Backend);
+            if (renderer == null)
+            {
+                var backend = lease.SkSurface?.Context?.Backend;
+                using var platform = OperatingSystem.IsWindows() && backend == GRBackend.OpenGL
+                    ? lease.TryLeasePlatformGraphicsApi() : null;
+                renderer = new StoryboardSpriteRenderer(backend: backend, isAngle: platform?.Context is EglContext);
+            }
             var playing = state.Audio?.IsPlaying == true;
             if (pacingDirty || (pacingActive && !playing))
             {

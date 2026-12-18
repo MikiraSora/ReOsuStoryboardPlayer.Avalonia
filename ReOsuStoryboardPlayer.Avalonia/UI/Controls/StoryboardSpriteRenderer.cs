@@ -41,16 +41,16 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     private const int TintsPerBucket = 4;
     private readonly Tint[] tints = new Tint[256 * TintsPerBucket];
     private readonly SpriteMesh mesh;
-    private readonly bool vulkan;
+    private readonly bool batchMixedTransforms;
 
     public GRBackend? Backend { get; }
 
-    internal StoryboardSpriteRenderer(bool useCountedBatches = true, GRBackend? backend = null)
+    internal StoryboardSpriteRenderer(bool useCountedBatches = true, GRBackend? backend = null, bool isAngle = false)
     {
         Backend = backend;
-        vulkan = backend == GRBackend.Vulkan;
+        batchMixedTransforms = backend == GRBackend.Vulkan || isAngle;
         counted = useCountedBatches && SkiaBatch.IsSupported;
-        mesh = new SpriteMesh(vulkan && counted ? 2048 : 256);
+        mesh = new SpriteMesh(batchMixedTransforms && counted ? 2048 : 256);
         capacity = counted ? 4096 : 1024;
         batch = new Buffer(capacity);
         tails = counted ? null : new Buffer[capacity];
@@ -222,9 +222,9 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
             // also ignores antialiasing at the edges of individual quads.
-            // On Vulkan keep a mixed run on one mesh pipeline, even across atlas tiles.
+            // Vulkan and ANGLE can keep a mixed run on one mesh across atlas tiles.
             // Uniform particle runs still take the cheaper DrawAtlas path.
-            var useMesh = current == atlas && (vulkan
+            var useMesh = current == atlas && (batchMixedTransforms
                 ? sx != sy || (mesh.Count > 0 && additive == obj.IsAdditive)
                 : obj.Rotate == 0 && (sx != sy || (mesh.Count > 0 && texture == meshTexture)));
             if (mesh.Count > 0 && (!useMesh || additive != obj.IsAdditive))
