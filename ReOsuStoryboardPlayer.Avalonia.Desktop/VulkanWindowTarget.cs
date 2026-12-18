@@ -29,9 +29,17 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
     private bool immediate;
     private bool invalid;
     private Image[] images = [];
-    private VkSemaphore acquired;
-    private VkFence finished;
+    private FrameSlot[] frames = [];
+    private int slot;
     private uint index;
+
+    // Wait only before recycling a slot. The presentation engine can keep
+    // using an image after the fence fires, so Ready stays on Image.
+    private struct FrameSlot
+    {
+        public VkSemaphore Acquired;
+        public VkFence Finished;
+    }
 
     private struct Image
     {
@@ -145,8 +153,12 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         var handles = new VkImage[count];
         Check(device.vkGetSwapchainImagesKHR(swapchain, handles));
         Check(device.vkCreateCommandPool(family, out pool));
-        Check(device.vkCreateSemaphore(out acquired));
-        Check(device.vkCreateFence(VkFenceCreateFlags.Signaled, out finished));
+        frames = new FrameSlot[count >= 3 ? 2 : 1];
+        for (var i = 0; i < frames.Length; i++)
+        {
+            Check(device.vkCreateSemaphore(out frames[i].Acquired));
+            Check(device.vkCreateFence(VkFenceCreateFlags.Signaled, out frames[i].Finished));
+        }
         images = new Image[count];
         for (var i = 0; i < images.Length; i++)
         {
@@ -169,7 +181,8 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         };
         VkCommandBuffer cmd;
         Check(device.vkAllocateCommandBuffers(&allocation, &cmd));
-        Check(device.vkBeginCommandBuffer(cmd, default(VkCommandBufferUsageFlags)));
+        // Reacquisition can return an image index before the semaphore signals.
+        Check(device.vkBeginCommandBuffer(cmd, VkCommandBufferUsageFlags.SimultaneousUse));
         var barrier = new VkImageMemoryBarrier
         {
             sType = VkStructureType.ImageMemoryBarrier,
@@ -197,11 +210,12 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         var current = context.EnsureCurrent();
         try
         {
-            Check(device.vkWaitForFences(finished, true, ulong.MaxValue));
-            var result = device.vkAcquireNextImageKHR(swapchain, ulong.MaxValue, acquired, default, out index);
+            ref var frame = ref frames[slot];
+            Check(device.vkWaitForFences(frame.Finished, true, ulong.MaxValue));
+            var result = device.vkAcquireNextImageKHR(swapchain, ulong.MaxValue, frame.Acquired, default, out index);
             if (Lost(result))
                 throw new RenderTargetCorruptedException();
-            var wait = acquired;
+            var wait = frame.Acquired;
             var stage = VkPipelineStageFlags.ColorAttachmentOutput;
             var cmd = images[index].Begin;
             var submit = new VkSubmitInfo
@@ -230,9 +244,12 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
             sType = VkStructureType.SubmitInfo, commandBufferCount = 1, pCommandBuffers = &cmd,
             signalSemaphoreCount = 1, pSignalSemaphores = &ready
         };
+        var finished = frames[slot].Finished;
         Check(device.vkResetFences(finished));
         Check(device.vkQueueSubmit(queue, 1, &submit, finished));
         Lost(device.vkQueuePresentKHR(queue, ready, swapchain, index));
+        if (++slot == frames.Length)
+            slot = 0;
     }
 
     private bool Lost(VkResult result)
@@ -258,8 +275,11 @@ internal sealed unsafe class VulkanWindowTarget : IVulkanRenderTarget
         foreach (var image in images)
             if (image.Ready.Handle != 0)
                 device.vkDestroySemaphore(image.Ready);
-        if (finished.Handle != 0) device.vkDestroyFence(finished);
-        if (acquired.Handle != 0) device.vkDestroySemaphore(acquired);
+        foreach (var frame in frames)
+        {
+            if (frame.Finished.Handle != 0) device.vkDestroyFence(frame.Finished);
+            if (frame.Acquired.Handle != 0) device.vkDestroySemaphore(frame.Acquired);
+        }
         if (pool.Handle != 0) device.vkDestroyCommandPool(pool);
         if (swapchain.Handle != 0) device.vkDestroySwapchainKHR(swapchain);
         if (surface.Handle != 0) instance.vkDestroySurfaceKHR(surface);
