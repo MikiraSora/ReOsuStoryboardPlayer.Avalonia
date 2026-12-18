@@ -51,6 +51,7 @@ public partial class StoryboardPlayer : UserControl
             });
 
     private CompositionCustomVisual visual;
+    private PlaybackStatistics statistics;
     private Window window;
     private IAudioPlayer audioPlayer;
     private StoryboardInstance storyboardInstance;
@@ -86,9 +87,9 @@ public partial class StoryboardPlayer : UserControl
         if (ElementComposition.GetElementVisual(this)?.Compositor is { } compositor)
         {
             var pacing = (Application.Current as App)?.RootServiceProvider?.GetService<IPlaybackFramePacing>();
-            visual = compositor.CreateCustomVisual(new StoryboardVisual(compositor, pacing));
+            visual = compositor.CreateCustomVisual(new StoryboardVisual(compositor, pacing, ReportPerformance));
             visual.Size = new Vector(Bounds.Width, Bounds.Height);
-            ElementComposition.SetElementChildVisual(this, visual);
+            ElementComposition.SetElementChildVisual(FrameHost, visual);
             window = TopLevel.GetTopLevel(this) as Window;
             if (window != null)
             {
@@ -112,8 +113,9 @@ public partial class StoryboardPlayer : UserControl
         if (storyboardPlayerSetting is not null)
             storyboardPlayerSetting.PropertyChanged -= StoryboardPlayerSettingOnPropertyChanged;
         visual?.SendHandlerMessage(StoryboardVisual.Detach);
-        ElementComposition.SetElementChildVisual(this, null);
+        ElementComposition.SetElementChildVisual(FrameHost, null);
         visual = null;
+        statistics = null;
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -138,6 +140,7 @@ public partial class StoryboardPlayer : UserControl
             case nameof(PlayerSetting.FilterQuality):
             case nameof(PlayerSetting.SyncToDisplay):
             case nameof(PlayerSetting.PlaybackFrameRateLimit):
+            case nameof(PlayerSetting.ShowPerformanceOverlay):
             case nameof(PlayerSetting.WideScreenOption):
                 RefreshFrame();
                 break;
@@ -170,16 +173,32 @@ public partial class StoryboardPlayer : UserControl
             WideScreenOption.ForceWideScreen => true,
             _ => false
         };
+        var showPerformance = storyboardPlayerSetting?.ShowPerformanceOverlay == true && storyboardInstance != null;
+        PerformanceOverlay.IsVisible = showPerformance;
+        statistics = showPerformance && audioPlayer?.IsPlaying == true ? new PlaybackStatistics() : null;
+        if (showPerformance)
+            PerformanceText.Text = statistics == null ? "FPS  ·  Paused" : "FPS  --    Avg frame  -- ms";
+
         visual.SendHandlerMessage(new Playback(storyboardInstance?.Updater, storyboardInstance?.Resource, audioPlayer, wide,
             storyboardPlayerSetting?.FilterQuality ?? StoryboardFilterQuality.Low,
             storyboardPlayerSetting?.AntiAliasing ?? false,
-            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit));
+            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit, statistics));
+    }
+
+    private void ReportPerformance(PlaybackStatistics source, string text)
+    {
+        Dispatcher.Post(() =>
+        {
+            if (statistics == source)
+                PerformanceText.Text = text;
+        });
     }
 
     private sealed record Playback(StoryboardUpdater Updater, StoryboardResource Resource, IAudioPlayer Audio,
-        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int? FrameRateLimit);
+        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int? FrameRateLimit, PlaybackStatistics Statistics);
 
-    private sealed class StoryboardVisual(Compositor compositor, IPlaybackFramePacing pacing) : CompositionCustomVisualHandler
+    private sealed class StoryboardVisual(Compositor compositor, IPlaybackFramePacing pacing,
+        Action<PlaybackStatistics, string> reportPerformance) : CompositionCustomVisualHandler
     {
         public static readonly object Detach = new();
         public static readonly object Suspend = new();
@@ -189,12 +208,6 @@ public partial class StoryboardPlayer : UserControl
         private PlaybackFrameLimiter frameLimiter;
         private bool pacingActive;
         private bool pacingDirty;
-#if DEBUG
-        private readonly Stopwatch stopwatch = new();
-        private TimeSpan? fpsStart;
-        private int framesSinceStart;
-        private string fps = "--";
-#endif
 
         public override void OnMessage(object message)
         {
@@ -205,11 +218,6 @@ public partial class StoryboardPlayer : UserControl
                 if (message == Suspend)
                     return;
                 renderer.Dispose();
-#if DEBUG
-                textFont.Dispose();
-                textPaint.Dispose();
-                bgPaint.Dispose();
-#endif
                 return;
             }
             state = (Playback)message;
@@ -217,10 +225,6 @@ public partial class StoryboardPlayer : UserControl
                 RestorePacing();
             pacingDirty = true;
             frameLimiter = state.FrameRateLimit is > 0 ? new PlaybackFrameLimiter(state.FrameRateLimit.Value) : null;
-#if DEBUG
-            fpsStart = null;
-            fps = "--";
-#endif
             Invalidate();
         }
 
@@ -276,124 +280,33 @@ public partial class StoryboardPlayer : UserControl
 
         private void DrawStoryboards(SKCanvas canvas)
         {
-            var storyboardUpdater = state.Updater;
-
-#if DEBUG
-            stopwatch.Restart();
-#endif
-            // A repaint of the transport controls can also redraw this visual between frames.
-            if (frameLimiter == null || frameLimiter.TryBeginFrame(CompositionNow))
-            {
+            // A repaint of the controls may redraw the previous frame between storyboard updates.
+            var advance = frameLimiter == null || frameLimiter.TryBeginFrame(CompositionNow);
+            var stats = advance ? state.Statistics : null;
+            var start = stats != null ? Stopwatch.GetTimestamp() : 0;
+            if (advance)
                 UpdateStoryboard();
-#if DEBUG
-                RecordFrame(CompositionNow);
-#endif
-            }
-
-#if DEBUG
-            var storyboardUpdateCostTime = stopwatch.Elapsed.TotalMilliseconds;
-            stopwatch.Restart();
-#endif
+            var updated = stats != null ? Stopwatch.GetTimestamp() : 0;
 
             renderer.DrawFrame(canvas, frame.Sprites, state.Resource,
                 state.Quality, state.Antialias, state.Wide, (float)EffectiveSize.X, (float)EffectiveSize.Y);
 
+            if (stats == null)
+                return;
+
+            var drawn = Stopwatch.GetTimestamp();
+            if (stats.RecordFrame(CompositionNow, Stopwatch.GetElapsedTime(start, updated),
+                    Stopwatch.GetElapsedTime(updated, drawn)) is not { } sample)
+                return;
+
+            var text = $"FPS  {sample.Fps:F1}    Avg frame  {sample.FrameMs:F2} ms\n" +
+                       $"Update  {sample.UpdateMs:F2} ms    Draw  {sample.DrawMs:F2} ms\n" +
+                       $"Sprites  {renderer.SpritesDrawn}    Size  {EffectiveSize.X:F0} × {EffectiveSize.Y:F0}";
 #if DEBUG
-            var storyboardRenderCostTime = stopwatch.Elapsed.TotalMilliseconds;
-
-            string[] lines =
-            [
-                $"Bounds: {EffectiveSize}",
-                $"FPS/Update/Render: {fps}/{storyboardUpdateCostTime:F2}ms/{storyboardRenderCostTime:F2}ms",
-                $"Rendering Objs: {storyboardUpdater.UpdatingStoryboardObjects.Count}",
-                $"Executing Cmds: {storyboardUpdater.UpdatingStoryboardObjects.Sum(x => x.ExecutedCommands.Count)}"
-            ];
-            DrawTextOverlay(canvas, lines);
+            var objects = state.Updater.UpdatingStoryboardObjects;
+            text += $"\nObjects  {objects.Count}    Commands  {objects.Sum(x => x.ExecutedCommands.Count)}";
 #endif
+            reportPerformance(stats, text);
         }
-
-#if DEBUG
-        private void RecordFrame(TimeSpan now)
-        {
-            if (fpsStart is { } start)
-            {
-                framesSinceStart++;
-                var elapsed = (now - start).TotalSeconds;
-                if (elapsed < 0.5)
-                    return;
-                fps = (framesSinceStart / elapsed).ToString("F2");
-            }
-            framesSinceStart = 0;
-            fpsStart = now;
-        }
-
-        private readonly SKFont textFont = new(
-            SKTypeface.FromFamilyName("Consolas", SKFontStyleWeight.Normal, SKFontStyleWidth.Normal,
-                SKFontStyleSlant.Upright)
-            ?? SKTypeface.FromFamilyName("Courier New")
-            ?? SKTypeface.Default,
-            14);
-
-        private readonly SKPaint textPaint = new()
-        {
-            IsAntialias = true,
-            Color = SKColors.White,
-            IsStroke = false
-        };
-
-        private readonly SKPaint bgPaint = new() {IsAntialias = true, Color = new SKColor(0, 0, 0, 160), IsStroke = false};
-
-        public void DrawTextOverlay(
-            SKCanvas canvas,
-            params string[] lines)
-        {
-            if (canvas == null) throw new ArgumentNullException(nameof(canvas));
-
-            // Font metrics 用来计算行高
-            var fm = textFont.Metrics; // ascent is negative
-            // 行高：ascent(-) + descent(+) + leading
-            var lineHeight = MathF.Ceiling(MathF.Abs(fm.Ascent) + MathF.Abs(fm.Descent) + MathF.Abs(fm.Leading));
-
-            // 计算最大宽度
-            var maxWidth = 0f;
-            foreach (var line in lines)
-            {
-                if (string.IsNullOrEmpty(line)) continue;
-                var w = textFont.MeasureText(line, textPaint);
-                if (w > maxWidth) maxWidth = w;
-            }
-
-            // 如果所有行都空（例如只是换行），用量度空格以确保最小可见宽度
-            if (maxWidth == 0f)
-                maxWidth = textFont.MeasureText(" ", textPaint);
-
-            // 背景矩形（左上角）
-            var x = 0f;
-            var y = 0f;
-            var padding = 6f;
-            var cornerRadius = 6f;
-            var bgLeft = x;
-            var bgTop = y;
-            var bgWidth = maxWidth + padding * 2f;
-            var bgHeight = lineHeight * lines.Length + padding * 2f;
-
-            // 绘制背景圆角矩形
-            var rect = new SKRect(bgLeft, bgTop, bgLeft + bgWidth, bgTop + bgHeight);
-            canvas.DrawRoundRect(rect, cornerRadius, cornerRadius, bgPaint);
-
-            // 绘制每一行文字（基线计算）
-            // 首行基线位置： padding + (|ascent|)  (因为 ascent 是负数，baseline 从 top + padding + |ascent|)
-            var baselineStart = bgTop + padding + MathF.Abs(fm.Ascent);
-            var curBaseline = baselineStart;
-
-            foreach (var line in lines)
-            {
-                // 注意：MeasureText 对于空字符串返回 0，我们仍然需要绘制空白占位（可忽略）
-                if (!string.IsNullOrEmpty(line))
-                    canvas.DrawText(line, bgLeft + padding, curBaseline, SKTextAlign.Left, textFont, textPaint);
-                curBaseline += lineHeight;
-            }
-        }
-#endif
     }
 }

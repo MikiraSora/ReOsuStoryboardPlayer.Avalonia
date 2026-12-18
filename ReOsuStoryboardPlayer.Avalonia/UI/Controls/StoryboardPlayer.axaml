@@ -4,4 +4,13 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="ReOsuStoryboardPlayer.Avalonia.UI.Controls.StoryboardPlayer">
+    <Panel>
+        <Panel x:Name="FrameHost" />
+        <Border x:Name="PerformanceOverlay" IsVisible="False" IsHitTestVisible="False"
+                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
+                Padding="10,6" Background="#C010141A" CornerRadius="6">
+            <TextBlock x:Name="PerformanceText" Foreground="White" FontSize="13" LineHeight="19"
+                       TextWrapping="Wrap" />
+        </Border>
+    </Panel>
 </UserControl>

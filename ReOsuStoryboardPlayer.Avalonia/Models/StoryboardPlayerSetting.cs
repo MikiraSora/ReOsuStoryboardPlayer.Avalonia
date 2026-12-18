@@ -38,6 +38,12 @@ public partial class StoryboardPlayerSetting : ObservableObject
     [ObservableProperty]
     public partial int PlaybackFrameRateLimit { get; set; }
 
+    [ObservableProperty]
+    public partial bool ShowPerformanceOverlay { get; set; }
+#if DEBUG
+        = true;
+#endif
+
     // null keeps platform timing. An explicit zero requests uncapped rendering.
     internal int? EffectivePlaybackFrameRateLimit => SyncToDisplay || PlaybackFrameRateLimit < 0
         ? null : PlaybackFrameRateLimit;

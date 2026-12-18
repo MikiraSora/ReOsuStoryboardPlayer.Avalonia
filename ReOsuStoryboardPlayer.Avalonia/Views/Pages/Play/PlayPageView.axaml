@@ -122,6 +122,11 @@
                                 TickFrequency="0.01"
                                 IsSnapToTickEnabled="False" />
 
+                        <ToggleButton Content="FPS" Margin="0,0,4,0" VerticalAlignment="Center"
+                                      AutomationProperties.Name="Show performance overlay"
+                                      ToolTip.Tip="Show FPS and frame time"
+                                      IsChecked="{Binding StoryboardPlayerSetting.ShowPerformanceOverlay, Mode=TwoWay}" />
+
                         <Button Classes="IconButton" Command="{Binding LoadStoryboardInstanceCommand}"
                                 AutomationProperties.Name="Open storyboard">
                             <ic:SymbolIcon FontSize="20" Symbol="FolderOpen"

@@ -26,6 +26,8 @@ On Windows, enter `0` to render as fast as the CPU, GPU and graphics driver allo
 
 In the single-threaded browser build, `0` schedules additional rendering between browser animation frames while the page is visible. The browser decides when to present the result. This mode can increase CPU and GPU usage. Positive limits use the regular browser animation loop. Android playback follows the platform scheduler.
 
+Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
+
 ### Full storyboard benchmark on Windows
 
 ```powershell
