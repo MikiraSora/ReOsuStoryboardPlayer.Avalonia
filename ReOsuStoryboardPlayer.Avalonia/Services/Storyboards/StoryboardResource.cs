@@ -24,24 +24,25 @@ public class StoryboardResource : IDisposable
         }
     }
 
-    // Pack small frames on the loading thread. Bound extra memory to one 4 MiB page.
-    // Original images stay available for mipmaps, cubic sampling and non-uniform transforms.
+    // Keep animation frames together, then fill the page with small sprites (e.g. glyphs).
+    // One page, at most 16 MiB. Retain originals for mipmaps, cubic filtering and DrawImage.
     internal void PackFrames(HashSet<SpriteResource> frames, Action<SpriteResource> dispose)
     {
-        if (frames.Count < 2)
-            return;
-
-        const int side = 1024;
+        const int side = 2048;
+        const int maxSpriteSize = 256;
+        var candidates = cacheDrawSpriteInstanceMap.Values
+            .Where(s => s?.Image != null && s.Image.Width <= maxSpriteSize && s.Image.Height <= maxSpriteSize)
+            .Distinct()
+            .OrderByDescending(frames.Contains)
+            .ThenByDescending(s => s.Image.Height);
         var x = 0;
         var y = 0;
         var height = 0;
         var packed = new List<SpriteResource>();
-        foreach (var sprite in frames.OrderByDescending(s => s.Image.Height))
+        foreach (var sprite in candidates)
         {
             var w = sprite.Image.Width;
             var h = sprite.Image.Height;
-            if (w > side / 4 || h > side / 4)
-                continue;
             if (x + w + 2 > side)
             {
                 x = 0;
@@ -54,10 +55,7 @@ public class StoryboardResource : IDisposable
             x += w + 2;
             height = Math.Max(height, y + h + 2);
         }
-        if (packed.Count == 0)
-            return;
-
-        using var surface = SKSurface.Create(new SKImageInfo(side, height));
+        using var surface = packed.Count < 2 ? null : SKSurface.Create(new SKImageInfo(y == 0 ? x : side, height));
         if (surface == null)
         {
             foreach (var sprite in packed)
@@ -76,7 +74,7 @@ public class StoryboardResource : IDisposable
             canvas.Translate(rect.Left, rect.Top);
             canvas.DrawRect(-1, -1, rect.Width + 2, rect.Height + 2, paint);
         }
-        Atlas = new SpriteResource("Animation atlas", surface.Snapshot(), dispose);
+        Atlas = new SpriteResource("Sprite atlas", surface.Snapshot(), dispose);
     }
 
     public void Dispose()

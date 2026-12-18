@@ -66,6 +66,75 @@ public class StoryboardSpriteRendererTests
         Assert.Equal(SKColors.Yellow, bitmap.GetPixel(16, 2));
     }
 
+    [Fact]
+    public void StaticSpritesShareAtlasAndKeepOrderAcrossScaleAndBlendChanges()
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["white"] = Solid("white", SKColors.White),
+            ["blue"] = Solid("blue", SKColors.Blue)
+        });
+        resources.PackFrames([], s => s.Image.Dispose());
+        using var bitmap = new SKBitmap(16, 5);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer();
+        var clip = SKRect.Create(16, 5);
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, [Sprite("white", 2, SKColors.Red), Sprite("blue", 2, SKColors.White)],
+            resources, StoryboardFilterQuality.Low, false, clip);
+        Assert.Equal(1, renderer.AtlasCalls);
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(2, 2));
+
+        var wide = Sprite("white", 6, SKColors.Red);
+        wide.Scale = new Vector(3, 1);
+        var translucent = Sprite("white", 6, SKColors.Lime.WithAlpha(128));
+        var flipped = Sprite("blue", 12, SKColors.White);
+        flipped.IsHorizonFlip = true;
+        flipped.OriginOffset = new HalfVector(0.5f, 0);
+        renderer.Draw(canvas, [wide, translucent, Sprite("white", 7, SKColors.Blue, true), flipped],
+            resources, StoryboardFilterQuality.Low, false, clip);
+        Assert.True(renderer.MeshCalls > 0);
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(4, 2));
+        Assert.Equal(new SKColor(127, 128, 0), bitmap.GetPixel(5, 2));
+        Assert.Equal(new SKColor(127, 128, 255), bitmap.GetPixel(6, 2));
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(10, 2));
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(12, 2));
+    }
+
+    [Fact]
+    public void ShorterBatchesDoNotDrawStaleSprites()
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["white"] = Solid("white", SKColors.White),
+            ["blue"] = Solid("blue", SKColors.Blue)
+        });
+        resources.PackFrames([], s => s.Image.Dispose());
+        using var bitmap = new SKBitmap(16, 4);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer();
+        var objects = new List<StoryboardObject>();
+        for (var i = 0; i < 1024; i++)
+            objects.Add(Sprite("white", i < 1000 ? 2 : 6, SKColors.Red));
+        var wide = Sprite("blue", 10, SKColors.White);
+        wide.Scale = new Vector(2, 1);
+        var last = Sprite("blue", 14, SKColors.White);
+        last.Scale = new Vector(2, 1);
+        objects.Add(wide);
+        objects.Add(last);
+        renderer.Draw(canvas, objects, resources, StoryboardFilterQuality.Low, false, SKRect.Create(16, 4));
+        objects.RemoveAt(1025);
+        objects.RemoveRange(1000, 24);
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, objects, resources, StoryboardFilterQuality.Low, false, SKRect.Create(16, 4));
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(2, 2));
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(6, 2));
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(10, 2));
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(14, 2));
+    }
+
     [Theory]
     [InlineData(StoryboardFilterQuality.Low, false)]
     [InlineData(StoryboardFilterQuality.Low, true)]

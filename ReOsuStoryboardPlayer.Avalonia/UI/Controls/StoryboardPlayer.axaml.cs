@@ -200,36 +200,8 @@ public partial class StoryboardPlayer : UserControl
             stopwatch.Restart();
 #endif
 
-            var storyboardWidth = state.Wide ? 854f : 640f;
-            var storyboardHeight = 480f;
-
-            var screenWidth = (float) EffectiveSize.X;
-            var screenHeight = (float) EffectiveSize.Y;
-
-            if (screenWidth <= 0 || screenHeight <= 0)
-                return;
-
-            //垂直居中且按宽度等比例缩放
-            var canvasScale = Math.Min(screenWidth / storyboardWidth, screenHeight / storyboardHeight);
-            var widescreenOffsetX = state.Wide ? 107 : 0;
-            var canvasOffsetX = (screenWidth / canvasScale - storyboardWidth) / 2;
-            var canvasOffsetY = (screenHeight / canvasScale - storyboardHeight) / 2;
-
-            canvas.Save();
-            try
-            {
-                canvas.Scale(canvasScale);
-                canvas.Translate(canvasOffsetX + widescreenOffsetX, canvasOffsetY);
-                var clipRect = SKRect.Create(-widescreenOffsetX, 0, storyboardWidth, storyboardHeight);
-                canvas.ClipRect(clipRect);
-
-                renderer.Draw(canvas, storyboardUpdater.UpdatingStoryboardObjects, state.Resource,
-                    state.Quality, state.Antialias, clipRect);
-            }
-            finally
-            {
-                canvas.Restore();
-            }
+            renderer.DrawFrame(canvas, storyboardUpdater.UpdatingStoryboardObjects, state.Resource,
+                state.Quality, state.Antialias, state.Wide, (float)EffectiveSize.X, (float)EffectiveSize.Y);
 
 #if DEBUG
             var storyboardRenderCostTime = stopwatch.Elapsed.TotalMilliseconds;

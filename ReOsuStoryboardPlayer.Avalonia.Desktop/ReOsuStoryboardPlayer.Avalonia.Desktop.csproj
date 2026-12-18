@@ -12,6 +12,7 @@
 
 
     <ItemGroup>
+        <InternalsVisibleTo Include="ReOsuStoryboardPlayer.Avalonia.Benchmarks" />
         <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
         <PackageReference Include="DirectNAot" Version="1.8.1" />
         <PackageReference Include="Injectio" Version="$(InjectioVersion)" />

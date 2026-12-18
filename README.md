@@ -18,6 +18,21 @@ Windows: [x64](https://mikirasora.github.io/ReOsuStoryboardPlayer.Avalonia/downl
 * Storyboard Implementation: [ReOsuStoryboardPlayer.Core](https://github.com/MikiraSora/ReOsuStoryboardPlayer/tree/master/ReOsuStoryboardPlayer.Core)
 * Audio Implementation:[Windows MediaPlayer](https://learn.microsoft.com/zh-cn/uwp/api/windows.media.playback.mediaplayer) / [WASAPI&Media Foundation Powered by DirectNAot](https://github.com/smourier/DirectNAot) / [WebAudio](https://developer.mozilla.org/zh-CN/docs/Web/API/Web_Audio_API)
 
+### Full storyboard benchmark on Windows
+
+```powershell
+dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- "D:\Songs\My beatmap" frames.csv
+```
+
+The runner opens a desktop window to acquire the Skia GPU context. Keep the window visible until it exits.
+It renders every sample at `frame * 1000 / 60` ms from zero through the audio duration or the last storyboard event, whichever ends later.
+Rendering runs uncapped on a 1920 × 1009 offscreen surface with linear filtering, automatic widescreen selection and antialiasing off. Audio stays silent. Normal playback keeps its audio clock.
+
+`LoadMs` covers loading and GPU setup. `WallMs` covers the entire render loop including the final GPU wait, excluding CSV export.
+The CSV reports update, drawing and submission times on the render thread. Submission can include waiting for earlier frames.
+For a separate diagnostic run, append `--sync-seconds` to drain the GPU queue after each 60 samples and compare one-second totals.
+The reported FPS measures throughput. It does not measure display refresh or presentation latency.
+
 ### Todos:
 
 - [x] Fix/Support FireFox

@@ -10,7 +10,7 @@ namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 
 internal sealed class StoryboardSpriteRenderer : IDisposable
 {
-    // DrawAtlas takes whole arrays. Use smaller, reusable buffers for the tail of a run.
+    // DrawAtlas takes whole arrays. Round partial batches to a small set of reusable sizes.
     private const int Capacity = 1024;
     private sealed class Buffer(int length)
     {
@@ -20,20 +20,59 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     }
 
     private readonly Buffer batch = new(Capacity);
-    private readonly Buffer[] tails = new Buffer[BitOperations.Log2(Capacity)];
+    private readonly Buffer[] tails = new Buffer[Capacity];
     private readonly SKPaint atlasPaint = new();
     private readonly SKPaint imagePaint = new();
     private SKColor? lastTint;
+    private readonly SpriteMesh mesh = new();
 
     public void Dispose()
     {
+        mesh.Dispose();
         imagePaint.Dispose();
         atlasPaint.Dispose();
+    }
+
+    public int AtlasCalls { get; private set; }
+    public int MeshCalls { get; private set; }
+    public int ImageCalls { get; private set; }
+    public int SpritesDrawn { get; private set; }
+
+    public void DrawFrame(SKCanvas canvas, List<StoryboardObject> objects, StoryboardResource resources,
+        StoryboardFilterQuality quality, bool antialias, bool wide, float screenWidth, float screenHeight)
+    {
+        var storyboardWidth = wide ? 854f : 640f;
+        var storyboardHeight = 480f;
+
+        if (screenWidth <= 0 || screenHeight <= 0)
+            return;
+
+        //垂直居中且按宽度等比例缩放
+        var canvasScale = Math.Min(screenWidth / storyboardWidth, screenHeight / storyboardHeight);
+        var widescreenOffsetX = wide ? 107 : 0;
+        var canvasOffsetX = (screenWidth / canvasScale - storyboardWidth) / 2;
+        var canvasOffsetY = (screenHeight / canvasScale - storyboardHeight) / 2;
+
+        canvas.Save();
+        try
+        {
+            canvas.Scale(canvasScale);
+            canvas.Translate(canvasOffsetX + widescreenOffsetX, canvasOffsetY);
+            var clipRect = SKRect.Create(-widescreenOffsetX, 0, storyboardWidth, storyboardHeight);
+            canvas.ClipRect(clipRect);
+
+            Draw(canvas, objects, resources, quality, antialias, clipRect);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
     }
 
     public void Draw(SKCanvas canvas, List<StoryboardObject> objects, StoryboardResource resources,
         StoryboardFilterQuality quality, bool antialias, SKRect clip)
     {
+        AtlasCalls = MeshCalls = ImageCalls = SpritesDrawn = 0;
         var sampling = quality.ToSamplingOptions();
         imagePaint.IsAntialias = antialias;
         var atlas = !antialias && quality is (StoryboardFilterQuality.None or StoryboardFilterQuality.Low)
@@ -41,6 +80,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         string lastPath = null;
         SKImage texture = null;
         SKImage current = null;
+        SKImage meshTexture = null;
         SKImage image = null;
         SKRect source = default;
         var additive = false;
@@ -74,13 +114,38 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
             // also ignores antialiasing at the edges of individual quads.
-            if (sx != sy || antialias)
+            // Keep a run of the same sprite together even when some instances are square.
+            var useMesh = obj.Rotate == 0 && current == atlas &&
+                (sx != sy || (mesh.Count > 0 && texture == meshTexture));
+            if (mesh.Count > 0 && (!useMesh || additive != obj.IsAdditive))
+                FlushMesh(canvas, atlas, sampling, additive);
+
+            if (useMesh || sx != sy || antialias)
             {
                 if (count != 0)
                 {
                     Flush(canvas, image, sampling, additive, count);
                     count = 0;
                 }
+                if (useMesh)
+                {
+                    var left = obj.Postion.X + ox * sx;
+                    var top = obj.Postion.Y + oy * sy;
+                    var right = left + source.Width * sx;
+                    var bottom = top + source.Height * sy;
+                    if (Math.Min(left, right) >= clip.Right || Math.Max(left, right) <= clip.Left ||
+                        Math.Min(top, bottom) >= clip.Bottom || Math.Max(top, bottom) <= clip.Top)
+                        continue;
+
+                    meshTexture = texture;
+                    additive = obj.IsAdditive;
+                    mesh.Add(source, color, left, top, right, bottom);
+                    if (mesh.Count == SpriteMesh.Capacity)
+                        FlushMesh(canvas, atlas, sampling, additive);
+                    continue;
+                }
+                ImageCalls++;
+                SpritesDrawn++;
                 DrawImage(canvas, texture, obj, sampling, color, ox, oy, sx, sy);
                 continue;
             }
@@ -130,29 +195,40 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
         if (count != 0)
             Flush(canvas, image, sampling, additive, count);
+        if (mesh.Count > 0)
+            FlushMesh(canvas, atlas, sampling, additive);
+    }
+
+    private void FlushMesh(SKCanvas canvas, SKImage atlas, SKSamplingOptions sampling, bool additive)
+    {
+        SpritesDrawn += mesh.Count;
+        MeshCalls++;
+        mesh.Draw(canvas, atlas, sampling, additive);
     }
 
     private void Flush(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, bool additive, int count)
     {
         // Modulate tints each texture sample. The paint controls blending onto the destination.
         atlasPaint.BlendMode = additive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
-        var offset = 0;
-        while (offset < count)
+        SpritesDrawn += count;
+        var buffer = batch;
+        if (count < Capacity)
         {
-            var buffer = batch;
-            if (count < Capacity)
+            // At most 1/4 unused. Degenerate quads give a single ordered call per tail.
+            var step = Math.Max(1, (int)BitOperations.RoundUpToPowerOf2((uint)count) / 8);
+            var length = (count + step - 1) & -step;
+            buffer = length == Capacity ? batch : tails[length] ??= new Buffer(length);
+            if (buffer != batch)
             {
-                var index = BitOperations.Log2((uint)(count - offset));
-                buffer = tails[index] ??= new Buffer(1 << index);
-                var length = buffer.Sources.Length;
-                Array.Copy(batch.Sources, offset, buffer.Sources, 0, length);
-                Array.Copy(batch.Transforms, offset, buffer.Transforms, 0, length);
-                Array.Copy(batch.Colors, offset, buffer.Colors, 0, length);
+                Array.Copy(batch.Sources, buffer.Sources, count);
+                Array.Copy(batch.Transforms, buffer.Transforms, count);
+                Array.Copy(batch.Colors, buffer.Colors, count);
             }
-            canvas.DrawAtlas(image, buffer.Sources, buffer.Transforms, buffer.Colors,
-                SKBlendMode.Modulate, sampling, atlasPaint);
-            offset += buffer.Sources.Length;
+            Array.Clear(buffer.Transforms, count, length - count);
         }
+        AtlasCalls++;
+        canvas.DrawAtlas(image, buffer.Sources, buffer.Transforms, buffer.Colors,
+            SKBlendMode.Modulate, sampling, atlasPaint);
     }
 
     private void DrawImage(SKCanvas canvas, SKImage image, StoryboardObject obj, SKSamplingOptions sampling,
