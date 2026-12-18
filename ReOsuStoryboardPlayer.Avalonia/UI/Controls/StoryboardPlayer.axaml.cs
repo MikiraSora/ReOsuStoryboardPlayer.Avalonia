@@ -192,7 +192,8 @@ public partial class StoryboardPlayer : UserControl
         visual.SendHandlerMessage(new Playback(storyboardInstance?.Updater, storyboardInstance?.Resource, audioPlayer, wide,
             storyboardPlayerSetting?.FilterQuality ?? StoryboardFilterQuality.Low,
             storyboardPlayerSetting?.AntiAliasing ?? false,
-            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit, statistics));
+            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit, statistics,
+            storyboardInstance?.CanReuseBrowserFrame == true));
     }
 
     private void ReportPerformance(PlaybackStatistics source, string text)
@@ -205,7 +206,8 @@ public partial class StoryboardPlayer : UserControl
     }
 
     private sealed record Playback(StoryboardUpdater Updater, StoryboardResource Resource, IAudioPlayer Audio,
-        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int? FrameRateLimit, PlaybackStatistics Statistics);
+        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int? FrameRateLimit, PlaybackStatistics Statistics,
+        bool CanReuseBrowserFrame);
 
     private sealed class StoryboardVisual(Compositor compositor, IPlaybackFramePacing pacing,
         IStoryboardUpdatePipeline pipeline, Action<PlaybackStatistics, string> reportPerformance) : CompositionCustomVisualHandler
@@ -216,6 +218,7 @@ public partial class StoryboardPlayer : UserControl
         private StoryboardSpriteRenderer renderer;
         private GRContext browserContext;
         private string browserBackend;
+        private BrowserFrameCache browserFrame;
         private StoryboardFrame frame = new();
         private Playback state;
         private PlaybackFrameLimiter frameLimiter;
@@ -230,6 +233,7 @@ public partial class StoryboardPlayer : UserControl
                 return;
             }
             pipeline?.Reset();
+            browserFrame = default;
             if (message == Detach || message == Suspend)
             {
                 state = null;
@@ -315,6 +319,10 @@ public partial class StoryboardPlayer : UserControl
             var position = (float)(state.Audio?.CurrentTime.TotalMilliseconds ?? 0);
             if (OperatingSystem.IsWindows() && pipeline != null && state.FrameRateLimit == 0)
                 return pipeline.Update(state.Updater, ref frame, position, CompositionNow, playing, measure);
+
+            if (OperatingSystem.IsBrowser() && state.FrameRateLimit == 0 && state.CanReuseBrowserFrame &&
+                browserFrame.CanReuse(position, playing))
+                return 0;
 
             var start = measure ? Stopwatch.GetTimestamp() : 0;
             state.Updater.Update(position, frame);

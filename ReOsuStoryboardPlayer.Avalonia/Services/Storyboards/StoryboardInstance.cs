@@ -23,6 +23,12 @@ public class StoryboardInstance(
     public BeatmapFolderInfoEx Info { get; private set; } = info;
     public List<StoryboardObject> ObjectList { get; private set; } = objectList;
     internal StoryboardUpdater Updater { get; } = StoryboardUpdater.CreateForPlayback(objectList);
+    // Inspect the script once at load time. A trigger can change the frame even
+    // if a second Web Audio read returns exactly the same position.
+    internal bool CanReuseBrowserFrame { get; } = OperatingSystem.IsBrowser() && HasFixedTimeline(objectList);
+    internal static bool HasFixedTimeline(List<StoryboardObject> objects) =>
+        !objects.Exists(static obj => obj.ContainTrigger);
+
     public StoryboardResource Resource { get; } = resource;
 
     public void Dispose()
