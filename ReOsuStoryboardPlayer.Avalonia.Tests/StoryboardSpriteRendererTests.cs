@@ -71,6 +71,31 @@ public class StoryboardSpriteRendererTests
     }
 
     [Fact]
+    public void ImageFallbackKeepsExactTintAcrossCacheEvictionsAndBlendChanges()
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["white"] = Solid("white", SKColors.White)
+        });
+        using var bitmap = new SKBitmap(5, 5);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer();
+        for (var i = 0; i < 900; i++)
+        {
+            var n = i % 400;
+            var color = n == 0 ? SKColors.White : new SKColor((byte)n, (byte)(n >> 8), 70);
+            var sprite = Sprite("white", 2, color, i % 2 == 0);
+            sprite.Scale = new Vector(2, 1);
+            canvas.Clear(SKColors.Black);
+            renderer.Draw(canvas, [new StoryboardSprite(sprite)], resources, StoryboardFilterQuality.Low,
+                false, SKRect.Create(5, 5));
+            Assert.Equal(1, renderer.ImageCalls);
+            Assert.Equal(color, bitmap.GetPixel(2, 2));
+        }
+    }
+
+    [Fact]
     public void StaticSpritesShareAtlasAndKeepOrderAcrossScaleAndBlendChanges()
     {
         using var resources = new StoryboardResource();

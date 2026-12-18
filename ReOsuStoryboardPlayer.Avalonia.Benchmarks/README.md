@@ -1,0 +1,28 @@
+# Storyboard playback benchmarks
+
+Run these commands from the solution root with a Release build. Each sample advances the storyboard clock by 1/60 second. The benchmark runs without pacing and leaves normal playback timing unchanged.
+
+## Full GPU replay
+
+```text
+dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- "D:\maps\song" serial.csv --serial
+dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- "D:\maps\song" pipeline.csv
+```
+
+The player selects one difficulty and storyboard with its usual loader. For sets with several independent `.osb` files, use a separate copy of the assets and matching difficulty with each script. The run covers the audio duration and all finite events. It uses a 1920 × 1009 Skia surface, linear filtering, no edge antialiasing, a submission per frame and a final GPU fence.
+
+- `--serial` measures update and draw on one thread. The default benchmark overlaps them with a desktop-only producer thread. In that mode `update_ms` overlaps the render thread and `wait_ms` is time spent waiting for a prepared frame.
+- `--sync-seconds` adds a GPU fence every 60 samples for diagnosing queue stalls. Compare runs with the same fence policy.
+- `WallMs` includes the final GPU drain. The CSV records the per-frame stages before that final drain. `CpuMs` covers the whole process. Neither the submission time nor the drain alone measures GPU utilization.
+
+## Standalone script replay
+
+```text
+dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- --core results.csv "D:\fixtures" "D:\maps\song\full.osb"
+```
+
+This mode runs each `.osu` or `.osb` independently. Directories expand to their top-level scripts. No textures, audio, graphics context or external trigger input are needed. The last finite event determines the sample count. The CSV gives medians for five full passes after one warm-up, including managed bytes allocated by the updating thread.
+
+An additional untimed pass fingerprints the ordered sprite state at every sample and after 400 deterministic seeks. Compare `sha256_with_seeks` across builds on the same machine with the same input. The digest includes invisible objects and image paths. Pixel checks for the Skia paths live in `ReOsuStoryboardPlayer.Avalonia.Tests`.
+
+For paired measurements, alternate builds on the same machine, keep CPU/GPU load stable and compare medians. Keep the script results separate from the GPU and audio-duration runs.

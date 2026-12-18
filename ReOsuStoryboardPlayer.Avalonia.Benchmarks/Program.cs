@@ -27,14 +27,18 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        if (args is ["--core", var csv, _, ..] && Path.GetExtension(csv).Equals(".csv", StringComparison.OrdinalIgnoreCase))
+            return ScriptBenchmark.Run(csv, args[2..], Rate);
+
         if (args.Length < 2 || !Directory.Exists(args[0]) ||
             args.Skip(2).Any(arg => arg is not ("--serial" or "--sync-seconds")))
         {
             Console.Error.WriteLine("Usage: Benchmarks <beatmap directory> <output.csv> [--serial] [--sync-seconds]");
+            Console.Error.WriteLine("       Benchmarks --core <output.csv> <script or directory> [...]");
             return 2;
         }
 
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         return Desktop.Program.BuildAvaloniaApp().StartWithClassicDesktopLifetime([], lifetime =>
         {
             lifetime.Startup += (_, _) =>

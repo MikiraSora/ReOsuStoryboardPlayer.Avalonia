@@ -22,7 +22,10 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     private readonly Buffer[] tails = new Buffer[Capacity];
     private readonly SKPaint atlasPaint = new();
     private readonly SKPaint imagePaint = new();
+    private bool imageAdditive;
+    private bool atlasAdditive;
     private SKColor? lastTint;
+    private readonly (SKColor Tint, SKColorFilter Filter)[] tints = new (SKColor, SKColorFilter)[256];
     private readonly SpriteMesh mesh = new();
 
     public void Dispose()
@@ -30,6 +33,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         mesh.Dispose();
         imagePaint.Dispose();
         atlasPaint.Dispose();
+        foreach (var entry in tints)
+            entry.Filter?.Dispose();
     }
 
     public int AtlasCalls { get; private set; }
@@ -208,7 +213,11 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     private void Flush(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, bool additive, int count)
     {
         // Modulate tints each texture sample. The paint controls blending onto the destination.
-        atlasPaint.BlendMode = additive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
+        if (atlasAdditive != additive)
+        {
+            atlasPaint.BlendMode = additive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
+            atlasAdditive = additive;
+        }
         SpritesDrawn += count;
         var buffer = batch;
         if (count < Capacity)
@@ -230,16 +239,33 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             SKBlendMode.Modulate, sampling, atlasPaint);
     }
 
+    // Image fallback can alternate tints on every sprite. Bound native memory
+    // even for continuously changing colors and release a collision immediately.
+    private SKColorFilter GetTint(SKColor color)
+    {
+        var index = unchecked((uint)color * 0x9e3779b9u) >> 24;
+        ref var slot = ref tints[index];
+        if (slot.Filter != null && slot.Tint == color)
+            return slot.Filter;
+        var filter = SKColorFilter.CreateBlendMode(color, SKBlendMode.Modulate);
+        slot.Filter?.Dispose();
+        slot = (color, filter);
+        return filter;
+    }
+
     private void DrawImage(SKCanvas canvas, SKImage image, in StoryboardSprite obj, SKSamplingOptions sampling,
         SKColor color, float ox, float oy, float sx, float sy)
     {
-        imagePaint.BlendMode = obj.IsAdditive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
+        if (imageAdditive != obj.IsAdditive)
+        {
+            imagePaint.BlendMode = obj.IsAdditive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
+            imageAdditive = obj.IsAdditive;
+        }
         if (lastTint != color)
         {
             var white = color.Red == 255 && color.Green == 255 && color.Blue == 255;
             imagePaint.Color = white ? color : SKColors.White;
-            using var filter = white ? null : SKColorFilter.CreateBlendMode(color, SKBlendMode.Modulate);
-            imagePaint.ColorFilter = filter;
+            imagePaint.ColorFilter = white ? null : GetTint(color);
             lastTint = color;
         }
         canvas.Save();
