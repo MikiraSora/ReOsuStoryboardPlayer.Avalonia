@@ -212,7 +212,9 @@ public partial class StoryboardPlayer : UserControl
         public static readonly object Suspend = new();
         public static readonly object SurfaceChanged = new();
         private StoryboardSpriteRenderer renderer;
-        private readonly StoryboardFrame frame = new();
+        private StoryboardFrame frame = new();
+        private StoryboardUpdateWorker worker;
+        private TimeSpan lastFrame;
         private Playback state;
         private PlaybackFrameLimiter frameLimiter;
         private bool pacingActive;
@@ -225,6 +227,9 @@ public partial class StoryboardPlayer : UserControl
                 pacingDirty = true;
                 return;
             }
+            worker?.Dispose();
+            worker = null;
+            lastFrame = default;
             if (message == Detach || message == Suspend)
             {
                 state = null;
@@ -282,7 +287,7 @@ public partial class StoryboardPlayer : UserControl
             }
             var canvas = lease.SkCanvas;
             canvas.Clear(SKColors.Black);
-            DrawStoryboards(canvas);
+            DrawStoryboards(canvas, playing);
             if (playing)
                 RegisterForNextAnimationFrameUpdate();
         }
@@ -294,20 +299,39 @@ public partial class StoryboardPlayer : UserControl
             pacingActive = false;
         }
 
-        private void UpdateStoryboard()
+        private long UpdateStoryboard(bool measure, bool playing)
         {
-            var curTime = (float) (state.Audio?.CurrentTime.TotalMilliseconds ?? 0);
-            state.Updater.Update(curTime, frame);
+            var position = (float)(state.Audio?.CurrentTime.TotalMilliseconds ?? 0);
+            var pending = worker?.Pending == true;
+            var ticks = pending ? worker.Finish(ref frame) : 0;
+            if (!pending || !worker.CanDisplay(position, playing))
+            {
+                var start = measure ? Stopwatch.GetTimestamp() : 0;
+                state.Updater.Update(position, frame);
+                ticks = measure ? Stopwatch.GetTimestamp() - start : 0;
+            }
+#if DEBUG
+            // The diagnostic overlay reads mutable Core command lists after drawing.
+            if (measure)
+                return ticks;
+#endif
+            if (OperatingSystem.IsWindows() && state.FrameRateLimit == 0 && playing &&
+                StoryboardUpdateWorker.ShouldStart(frame.Count, CompositionNow - lastFrame) &&
+                Environment.ProcessorCount >= 4)
+            {
+                worker ??= new StoryboardUpdateWorker(state.Updater);
+                worker.Start(position, measure);
+            }
+            lastFrame = CompositionNow;
+            return ticks;
         }
 
-        private void DrawStoryboards(SKCanvas canvas)
+        private void DrawStoryboards(SKCanvas canvas, bool playing)
         {
             // A repaint of the controls may redraw the previous frame between storyboard updates.
             var advance = frameLimiter == null || frameLimiter.TryBeginFrame(CompositionNow);
             var stats = advance ? state.Statistics : null;
-            var start = stats != null ? Stopwatch.GetTimestamp() : 0;
-            if (advance)
-                UpdateStoryboard();
+            var updateTicks = advance ? UpdateStoryboard(stats != null, playing) : 0;
             var updated = stats != null ? Stopwatch.GetTimestamp() : 0;
 
             renderer.DrawFrame(canvas, frame.Sprites, state.Resource,
@@ -317,7 +341,7 @@ public partial class StoryboardPlayer : UserControl
                 return;
 
             var drawn = Stopwatch.GetTimestamp();
-            if (stats.RecordFrame(CompositionNow, updated - start, drawn - updated) is not { } sample)
+            if (stats.RecordFrame(CompositionNow, updateTicks, drawn - updated) is not { } sample)
                 return;
 
             var text = $"FPS  {sample.Fps:F1}    Avg frame  {sample.FrameMs:F2} ms\n" +

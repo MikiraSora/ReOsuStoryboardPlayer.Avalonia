@@ -28,6 +28,8 @@ In the single-threaded browser build, `0` schedules additional rendering between
 
 Use **FPS** on the playback toolbar to toggle the performance overlay. To keep it enabled across launches, select **Show performance overlay** in **Player Settings** and click **Save Settings**. The overlay reports the active graphics API, storyboard FPS and the average interval between new frames. **Update** and **Draw** measure CPU time spent updating the storyboard and issuing draw commands.
 
+During unlimited Windows playback on machines with at least four logical processors, the player can update the next snapshot while drawing the previous one. This starts at 4096 active objects when frames are at most 2 ms apart. Playback discards a snapshot if the audio clock has moved backward or advanced more than 2 ms, or if playback paused. With overlapping work, **Update** and **Draw** can add up to more than the average frame interval.
+
 ### Player settings
 
 Windows saves player settings, including playback volume and mute, in `setting.json` beside the executable. The file holds one JSON object. The player saves changes automatically and flushes pending changes on normal exit. **Save Settings** writes immediately. Use a writable folder. The home page reports read and write errors. Android uses app storage and the browser uses local storage.
