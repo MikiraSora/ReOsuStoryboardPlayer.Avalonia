@@ -1,5 +1,4 @@
 using System;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Injectio.Attributes;
 using ReOsuStoryboardPlayer.Avalonia.Models;
@@ -12,6 +11,7 @@ public sealed class BrowserPersistence : IPersistence
 {
     private const string Key = "__browserPersistence";
     private Task<StoryboardPlayerSetting> settings;
+    private string unreadableJson;
 
     public string LoadError { get; private set; }
 
@@ -20,14 +20,16 @@ public sealed class BrowserPersistence : IPersistence
     private async Task<StoryboardPlayerSetting> Read()
     {
         StoryboardPlayerSetting result = null;
+        string json = null;
         try
         {
-            var json = await LocalStorageInterop.Load(Key);
+            json = await LocalStorageInterop.Load(Key);
             if (!string.IsNullOrWhiteSpace(json))
-                result = JsonSerializer.Deserialize(json, StoryboardPlayerSetting.JsonTypeInfo);
+                result = PlayerSettingsJson.Deserialize(json);
         }
         catch (Exception e)
         {
+            unreadableJson = json;
             LoadError = $"Could not read browser settings. Using defaults. {e.Message}";
         }
 #if !WASM_ENABLE_THREADS
@@ -40,7 +42,13 @@ public sealed class BrowserPersistence : IPersistence
 
     public async Task Save()
     {
-        var json = JsonSerializer.Serialize(await Load(), StoryboardPlayerSetting.JsonTypeInfo);
+        var json = PlayerSettingsJson.Serialize(await Load());
+        if (unreadableJson != null)
+        {
+            // Keep one recovery copy. If storage is full, leave the original untouched.
+            await LocalStorageInterop.Save(Key + ".bak", unreadableJson);
+            unreadableJson = null;
+        }
         await LocalStorageInterop.Save(Key, json);
         LoadError = null;
     }

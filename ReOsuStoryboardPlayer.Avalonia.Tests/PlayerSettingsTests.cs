@@ -48,17 +48,57 @@ public sealed class PlayerSettingsTests
     }
 
     [Fact]
-    public async Task BrokenJsonUsesDefaultsAndKeepsTheOriginalWhenSaving()
+    public async Task LegacySettingsAreUnwrappedAndSavedAsOneObjectOnTheNextWrite()
     {
         using var directory = new TempDirectory();
         var file = Path.Combine(directory.Path, "setting.json");
-        File.WriteAllText(file, "invalid");
+        const string legacy = """
+            {
+              "Other.Settings": "{}",
+              "ReOsuStoryboardPlayer.Avalonia.Models.StoryboardPlayerSetting": "{\"AntiAliasing\":true,\"AudioSampleRate\":44100,\"FilterQuality\":3,\"WideScreenOption\":2}"
+            }
+            """;
+        File.WriteAllText(file, legacy);
+
+        var storage = new FilePersistence(file);
+        var settings = await storage.Load();
+        Assert.Null(storage.LoadError);
+        Assert.True(settings.AntiAliasing);
+        Assert.Equal(44100, settings.AudioSampleRate);
+        Assert.Equal(StoryboardFilterQuality.High, settings.FilterQuality);
+        Assert.Equal(WideScreenOption.ForceWideScreen, settings.WideScreenOption);
+        Assert.Equal(1f, settings.Volume);
+        Assert.Equal(legacy, File.ReadAllText(file));
+
+        settings.Volume = .4f;
+        await storage.Save();
+        using var json = JsonDocument.Parse(File.ReadAllText(file));
+        Assert.Equal("High", json.RootElement.GetProperty("FilterQuality").GetString());
+        Assert.False(json.RootElement.TryGetProperty(typeof(StoryboardPlayerSetting).FullName, out _));
+        var restored = new FilePersistence(file).Settings;
+        Assert.Equal(44100, restored.AudioSampleRate);
+        Assert.Equal(.4f, restored.Volume);
+        Assert.Empty(Directory.GetFiles(directory.Path, "*.bak"));
+    }
+
+    [Theory]
+    [InlineData("invalid")]
+    [InlineData("""{"ReOsuStoryboardPlayer.Avalonia.Models.StoryboardPlayerSetting":"invalid"}""")]
+    [InlineData("""{"ReOsuStoryboardPlayer.Avalonia.Models.StoryboardPlayerSetting":"\uD800"}""")]
+    [InlineData("""{"ReOsuStoryboardPlayer.Avalonia.Models.StoryboardPlayerSetting":"null"}""")]
+    [InlineData("""{"ReOsuStoryboardPlayer.Avalonia.Models.StoryboardPlayerSetting":null}""")]
+    [InlineData("""{"ReOsuStoryboardPlayer.Avalonia.Models.StoryboardPlayerSetting":{}}""")]
+    public async Task BrokenJsonUsesDefaultsAndKeepsTheOriginalWhenSaving(string original)
+    {
+        using var directory = new TempDirectory();
+        var file = Path.Combine(directory.Path, "setting.json");
+        File.WriteAllText(file, original);
         var storage = new FilePersistence(file);
         Assert.NotNull(storage.LoadError);
         Assert.Equal(GraphicsApi.Auto, storage.Settings.GraphicsApi);
-        Assert.Equal("invalid", File.ReadAllText(file));
+        Assert.Equal(original, File.ReadAllText(file));
         await storage.Save();
-        Assert.Equal("invalid", File.ReadAllText(Assert.Single(Directory.GetFiles(directory.Path, "*.bak"))));
+        Assert.Equal(original, File.ReadAllText(Assert.Single(Directory.GetFiles(directory.Path, "*.bak"))));
         Assert.Null(new FilePersistence(file).LoadError);
     }
 

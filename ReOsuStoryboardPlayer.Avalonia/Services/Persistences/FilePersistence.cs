@@ -21,7 +21,7 @@ public class FilePersistence : IPersistence
         try
         {
             if (File.Exists(path))
-                Settings = JsonSerializer.Deserialize(File.ReadAllText(path), StoryboardPlayerSetting.JsonTypeInfo);
+                Settings = PlayerSettingsJson.Deserialize(File.ReadAllText(path));
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -34,7 +34,7 @@ public class FilePersistence : IPersistence
 
     public Task Save()
     {
-        var json = JsonSerializer.Serialize(Settings, StoryboardPlayerSetting.JsonTypeInfo);
+        var json = PlayerSettingsJson.Serialize(Settings);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
