@@ -1,18 +1,17 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <LangVersion>preview</LangVersion>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
-    <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
-        <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    </PropertyGroup>
     <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
-        <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-		<IsAotCompatible>true</IsAotCompatible>
+        <IsAotCompatible>true</IsAotCompatible>
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="ReOsuStoryboardPlayer.Avalonia.Benchmarks" />
+        <InternalsVisibleTo Include="ReOsuStoryboardPlayer.Avalonia.Tests" />
         <AvaloniaResource Include="Assets\**" />
     </ItemGroup>
 
@@ -30,29 +29,29 @@
 
     <ItemGroup>
         <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
-        <PackageReference Include="Avalonia.Controls.ItemsRepeater" Version="12.0.0" />
         <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
-        <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+        <!-- Keep Avalonia.Skia's explicit native dependencies in sync with SkiaSharp. -->
+        <PackageReference Include="SkiaSharp" Version="$(SkiaSharpVersion)" />
+        <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="$(SkiaSharpVersion)" />
+        <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="$(SkiaSharpVersion)" />
+        <PackageReference Include="Avalonia.Themes.Fluent2" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
-        <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-        <PackageReference Include="AvaloniaDialogs" Version="3.7.1" />
-
-        <!-- Keep developer tools support out of Release application output. -->
+        <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+        <PackageReference Include="AvaloniaDialogs" Version="3.7.2" />
         <PackageReference Condition="'$(Configuration)' == 'Debug'" Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3" />
-        <PackageReference Include="DialogHost.Avalonia" Version="0.12.3" />
-        <PackageReference Include="DynamicData" Version="9.4.1" />
-        <PackageReference Include="FluentIcons.Avalonia" Version="2.1.334" />
-        <PackageReference Include="FluentIcons.Common" Version="2.1.334" />
-        <PackageReference Include="Injectio" Version="5.1.0" />
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
-        <PackageReference Include="Nerdbank.GitVersioning" Version="3.9.50">
+        <PackageReference Include="DialogHost.Avalonia" Version="0.12.4" />
+        <PackageReference Include="FluentIcons.Avalonia" Version="2.1.345" />
+        <PackageReference Include="FluentIcons.Common" Version="2.1.345" />
+        <PackageReference Include="Injectio" Version="$(InjectioVersion)" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="$(MicrosoftExtensionsVersion)" />
+        <PackageReference Include="Microsoft.Extensions.Logging" Version="$(MicrosoftExtensionsVersion)" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="$(MicrosoftExtensionsVersion)" />
+        <PackageReference Include="Nerdbank.GitVersioning" Version="3.10.94">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
-        <PackageReference Include="Xaml.Behaviors" Version="12.0.5" />
+        <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
+        <PackageReference Include="Xaml.Behaviors" Version="12.2.0" />
     </ItemGroup>
 
     <ItemGroup>

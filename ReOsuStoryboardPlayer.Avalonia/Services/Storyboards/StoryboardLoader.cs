@@ -1,13 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.OpenGL;
 using Avalonia.Platform;
 using Avalonia.Skia;
 using Injectio.Attributes;
 using Microsoft.Extensions.Logging;
+using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Parameters;
 using ReOsuStoryboardPlayer.Avalonia.Services.Persistences;
 using ReOsuStoryboardPlayer.Avalonia.Services.Plaform;
@@ -26,6 +28,21 @@ namespace ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 [RegisterSingleton<StoryboardLoader>]
 public class StoryboardLoader
 {
+    public const long GpuCacheHeadroomBytes = 64L * 1024 * 1024;
+
+    private static bool UsesTextureBudget(ISkiaSharpApiLease lease, GRBackend backend)
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+        if (backend != GRBackend.OpenGL)
+            return backend == GRBackend.Vulkan;
+
+        // Inspect the active context once per upload, including after an API fallback.
+        // ANGLE exposes OpenGL ES and keeps the default budget.
+        using var platform = lease.TryLeasePlatformGraphicsApi();
+        return platform?.Context is IGlContext { Version.Type: GlProfileType.OpenGL };
+    }
+
     private readonly ILogger<StoryboardLoader> logger;
     private readonly IParameterManager parameterManager;
     private readonly IPlatform platform;
@@ -58,7 +75,7 @@ public class StoryboardLoader
         dumpDirectory(sb, fsRoot);
         logger.LogDebugEx(sb.ToString());
 
-        var playerSettings = await persistence.Load(JsonSourceGenerationContext.Default.StoryboardPlayerSetting);
+        var playerSettings = await persistence.Load();
 
         var info = await BeatmapFolderInfoEx.Parse(fsRoot, string.Empty, parameterManager.Parameters, playerSettings);
         if (info == null)
@@ -84,69 +101,24 @@ public class StoryboardLoader
         logger.LogInformationEx($"storyboardInfo.BeatmapId: {storyboardInfo.BeatmapId}");
         logger.LogInformationEx($"storyboardInfo.BeatmapSetId: {storyboardInfo.BeatmapSetId}");
 
-        List<StoryboardObject> temp_objs_list, parse_osb_Storyboard_objs = new();
-
-        //get objs from osu file
-        var parse_osu_Storyboard_objs = string.IsNullOrWhiteSpace(info.osu_file_path)
-            ? new List<StoryboardObject>()
+        var osuObjects = string.IsNullOrWhiteSpace(info.osu_file_path)
+            ? []
             : await StoryboardParserHelper.GetStoryboardObjects(fsRoot, info.osu_file_path);
-        AdjustZ(parse_osu_Storyboard_objs);
+        var osbObjects = !string.IsNullOrWhiteSpace(info.osb_file_path) && SimpleIO.ExistFile(fsRoot, info.osb_file_path)
+            ? await StoryboardParserHelper.GetStoryboardObjects(fsRoot, info.osb_file_path)
+            : [];
 
-        if (!string.IsNullOrWhiteSpace(info.osb_file_path) &&
-            SimpleIO.ExistFile(fsRoot, info.osb_file_path))
-        {
-            parse_osb_Storyboard_objs =
-                await StoryboardParserHelper.GetStoryboardObjects(fsRoot, info.osb_file_path);
-            AdjustZ(parse_osb_Storyboard_objs);
-        }
+        var objectList = StoryboardParser.CombineLayers(osuObjects, osbObjects);
+        logger.LogInformationEx($"Loaded {objectList.Count} storyboard objects.");
 
-        logger.LogInformationEx(".osb/.osu storyboard loaded.");
-
-        temp_objs_list = CombineStoryboardObjects(parse_osb_Storyboard_objs, parse_osu_Storyboard_objs);
-
-        void AdjustZ(List<StoryboardObject> list)
-        {
-            list.Sort((a, b) => (int)(a.FileLine - b.FileLine));
-        }
-
-        List<StoryboardObject> CombineStoryboardObjects(List<StoryboardObject> osb_list,
-            List<StoryboardObject> osu_list)
-        {
-            var result = new List<StoryboardObject>();
-
-            Add(Layer.Background);
-            Add(Layer.Fail);
-            Add(Layer.Pass);
-            Add(Layer.Foreground);
-            Add(Layer.Overlay);
-
-            var z = 0;
-            foreach (var obj in result)
-                obj.Z = z++;
-
-            return result;
-
-            void Add(Layer layout)
-            {
-                result.AddRange(osu_list.Where(x => x.layer == layout)); //先加osu
-                result.AddRange(osb_list.Where(x => x.layer == layout).Select(x =>
-                {
-                    x.FromOsbFile = true;
-                    return x;
-                })); //后加osb覆盖
-            }
-        }
-
-        var objectList = temp_objs_list;
-        logger.LogInformationEx($"loaded {objectList.Count} storybaord objects totally.");
-
-        var resource = await BuildStoryboardResource(fsRoot, objectList, string.Empty);
+        var atlasQuality = OperatingSystem.IsWindows() && playerSettings is { AntiAliasing: false }
+            ? playerSettings.FilterQuality : StoryboardFilterQuality.None;
+        var resource = await BuildStoryboardResource(fsRoot, objectList, string.Empty, atlasQuality);
 
         logger.LogInformationEx("rebuild skImage as gpu texture resources at render context...");
         renderManager.InvokeInRender(drawingContext =>
         {
-            var apiLeaseFeature =
-                drawingContext.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) as ISkiaSharpApiLeaseFeature;
+            var apiLeaseFeature = drawingContext.TryGetFeature<ISkiaSharpApiLeaseFeature>();
             if (apiLeaseFeature == null)
             {
                 logger.LogWarningEx("rebuild resource failed: TryGetFeature<ISkiaSharpApiLeaseFeature>() is null.");
@@ -161,25 +133,45 @@ public class StoryboardLoader
                 return;
             }
 
-            foreach (var resourceKey in objectList.Select(x => x.ImageFilePath).Distinct())
+            var adjustBudget = UsesTextureBudget(apiLease, grContext.Backend);
+            var trimTextures = OperatingSystem.IsWindows() && grContext.Backend is GRBackend.OpenGL or GRBackend.Vulkan;
+            long textureBytes = 0;
+            // Animation objects refer to a base name, but the loaded images are numbered frames.
+            foreach (var sprite in resource.Textures)
             {
-                var sprite = resource.GetSprite(resourceKey);
-                if (sprite == null)
-                {
-                    logger.LogWarningEx($"rebuild resource failed: sprite is null, key: {resourceKey}");
-                    continue;
-                }
-
                 var img = sprite.Image;
-                if (img.IsTextureBacked)
+                if (img == null)
                     continue;
-                var textureImg = img.ToTextureImage(grContext);
-                sprite.Image = textureImg;
-                logger.LogInformationEx($"rebuild image as texture: {resourceKey}");
-                img.Dispose();
+                if (!img.IsTextureBacked)
+                {
+                    // Inspect large standalone textures before upload. Upload the same
+                    // decoded pixels so we never need to read the image back from the GPU.
+                    var raster = trimTextures && sprite != resource.UploadAtlas && img.AlphaType == SKAlphaType.Premul &&
+                        sprite.Source.Width * sprite.Source.Height >= 128 * 1024 ? img.ToRasterImage(true) : null;
+                    // An already rasterized image can be returned unchanged.
+                    using var decoded = ReferenceEquals(raster, img) ? null : raster;
+                    using var pixels = raster?.PeekPixels();
+                    var textureImg = (raster ?? img).ToTextureImage(grContext);
+                    if (textureImg == null)
+                        continue;
+                    sprite.Image = textureImg;
+                    if (pixels != null)
+                        sprite.TrimmedSource = SpriteCoverage.Trim(pixels, sprite.Source);
+                    img.Dispose();
+                }
+                if (adjustBudget)
+                    textureBytes += (long)sprite.Source.Width * (long)sprite.Source.Height * 4;
             }
 
-            logger.LogInformationEx("rebuild skimage resources done");
+            if (adjustBudget)
+            {
+                // Live textures already count towards Skia's budget. Leave room for transient
+                // buffers and render targets, recalculating the limit when the map changes.
+                const long maxBudget = 512L * 1024 * 1024;
+                grContext.SetResourceCacheLimit(Math.Min(textureBytes + GpuCacheHeadroomBytes, maxBudget));
+            }
+
+            logger.LogInformationEx($"Uploaded storyboard textures using {grContext.Backend}.");
         });
 
         logger.LogInformationEx("BuildStoryboardResource() successfully");
@@ -259,9 +251,11 @@ public class StoryboardLoader
     }
 
     private async ValueTask<StoryboardResource> BuildStoryboardResource(ISimpleDirectory fsRoot,
-        IEnumerable<StoryboardObject> storyboardObjectList, string folder_path)
+        IReadOnlyList<StoryboardObject> storyboardObjectList, string folder_path, StoryboardFilterQuality atlasQuality)
     {
         Dictionary<string, SpriteResource> CacheDrawSpriteInstanceMap = new();
+        var frames = new HashSet<SpriteResource>();
+        var animations = new HashSet<(string, string, int)>();
 
         var resource = new StoryboardResource();
 
@@ -279,10 +273,14 @@ public class StoryboardLoader
                     break;
 
                 case StoryboardAnimation animation:
+                    if (!animations.Add((animation.FrameBaseImagePath, animation.FrameFileExtension, animation.FrameCount)))
+                        break;
                     for (var index = 0; index < animation.FrameCount; index++)
                     {
-                        var path = animation.FrameBaseImagePath + index + animation.FrameFileExtension;
-                        if (await _get(path) is not SpriteResource)
+                        var path = animation.GetFramePath(index);
+                        if (await _get(path) is SpriteResource frame)
+                            frames.Add(frame);
+                        else
                             logger.LogWarningEx($"not found image:{path}");
                     }
 
@@ -296,18 +294,22 @@ public class StoryboardLoader
             }
 
         resource.PinSpriteInstanceGroups(CacheDrawSpriteInstanceMap);
+        // Keep the nearest-neighbour layout stable. Only cubic needs a wider border.
+        resource.PackFrames(frames, OnDisposeSpriteResource,
+            atlasQuality is StoryboardFilterQuality.Low or StoryboardFilterQuality.High ? storyboardObjectList : null,
+            cubic: atlasQuality == StoryboardFilterQuality.High);
 
         return resource;
 
-        async Task<SpriteResource> _get(string image_name)
+        async ValueTask<SpriteResource> _get(string image_name)
         {
+            if (CacheDrawSpriteInstanceMap.TryGetValue(image_name, out var group))
+                return group;
+
             var fix_image = image_name;
             //for Flex
             if (string.IsNullOrWhiteSpace(Path.GetExtension(fix_image)))
                 fix_image += ".png";
-
-            if (CacheDrawSpriteInstanceMap.TryGetValue(image_name, out var group))
-                return group;
 
             //load
             var file_path = Path.Combine(folder_path, fix_image);

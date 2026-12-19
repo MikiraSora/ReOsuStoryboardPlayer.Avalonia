@@ -5,7 +5,6 @@ using Android.Runtime;
 using Android.Views;
 using Avalonia;
 using Avalonia.Android;
-using Avalonia.Markup.Xaml.MarkupExtensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Android.Utils.Logging;
@@ -14,9 +13,9 @@ using ReOsuStoryboardPlayer.Avalonia.Utils.Injections;
 namespace ReOsuStoryboardPlayer.Avalonia.Android;
 
 [Application]
-public class AndroidApplication : AvaloniaAndroidApplication<App>
+public class AndroidApp : AvaloniaAndroidApplication<App>
 {
-    protected AndroidApplication(nint javaReference, JniHandleOwnership transfer)
+    protected AndroidApp(nint javaReference, JniHandleOwnership transfer)
         : base(javaReference, transfer)
     {
     }

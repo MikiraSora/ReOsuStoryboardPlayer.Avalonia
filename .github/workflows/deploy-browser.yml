@@ -28,16 +28,25 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 11.0.x
         
     - name: Setup wasm-tool
       run: dotnet workload install wasm-tools
       
-    - name: Setup android
+    - name: Set up JDK 21 for Android
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Set up Android workload
       run: dotnet workload install android
 
     - name: Restore dependencies
       run: dotnet restore ReOsuStoryboardPlayer.Avalonia.slnx
+
+    - name: Install Android SDK dependencies
+      run: dotnet build ReOsuStoryboardPlayer.Avalonia.Android/ReOsuStoryboardPlayer.Avalonia.Android.csproj -t:InstallAndroidDependencies --no-restore
 
     - name: Build Browser project
       run: |

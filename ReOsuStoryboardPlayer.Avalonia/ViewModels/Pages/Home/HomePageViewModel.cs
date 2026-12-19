@@ -12,13 +12,13 @@ using ReOsuStoryboardPlayer.Avalonia.Services.Navigation;
 using ReOsuStoryboardPlayer.Avalonia.Services.Parameters;
 using ReOsuStoryboardPlayer.Avalonia.Services.Persistences;
 using ReOsuStoryboardPlayer.Avalonia.Services.Plaform;
+using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Avalonia.Services.Window;
 using ReOsuStoryboardPlayer.Avalonia.Utils.MethodExtensions;
 using ReOsuStoryboardPlayer.Avalonia.Utils.SimpleFileSystem.Impl.Zip;
 using ReOsuStoryboardPlayer.Avalonia.ViewModels.Dialogs.OpenStoryboard;
 using ReOsuStoryboardPlayer.Avalonia.ViewModels.Pages.Play;
-using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.ViewModels.Pages.Home;
 
@@ -29,7 +29,11 @@ public partial class HomePageViewModel : PageViewModelBase
     private readonly ILogger<HomePageViewModel> logger;
     private readonly IPageNavigationManager pageNavigationManager;
     private readonly IParameterManager parameterManager;
-    private readonly IPersistence persistence;
+    private readonly IGraphicsService graphicsService;
+    public PlayerSettingsStore SettingsStore { get; }
+
+    [ObservableProperty]
+    public partial GraphicsSettingsViewModel Graphics { get; private set; }
     private readonly IPlatform platform;
     private readonly IStoryboardLoadDialog storyboardLoadDialog;
     private readonly StoryboardLoader storyboardLoader;
@@ -42,18 +46,20 @@ public partial class HomePageViewModel : PageViewModelBase
         IDialogManager dialogManager,
         IStoryboardLoadDialog storyboardLoadDialog,
         StoryboardLoader storyboardLoader,
-        IPersistence persistence,
+        PlayerSettingsStore settingsStore,
         IPageNavigationManager pageNavigationManager,
         IAudioManager audioManager,
         IParameterManager parameterManager,
         IPlatform platform,
         IWindowManager windowManager,
-        ILogger<HomePageViewModel> logger)
+        ILogger<HomePageViewModel> logger,
+        IGraphicsService graphicsService = null)
     {
         this.dialogManager = dialogManager;
         this.storyboardLoadDialog = storyboardLoadDialog;
         this.storyboardLoader = storyboardLoader;
-        this.persistence = persistence;
+        SettingsStore = settingsStore;
+        this.graphicsService = graphicsService;
         this.pageNavigationManager = pageNavigationManager;
         this.audioManager = audioManager;
         this.parameterManager = parameterManager;
@@ -82,7 +88,7 @@ public partial class HomePageViewModel : PageViewModelBase
     }
 
     public WideScreenOption[] WideScreenOptions { get; } = Enum.GetValues<WideScreenOption>();
-    public SKFilterQuality[] FilterQualities { get; } = Enum.GetValues<SKFilterQuality>();
+    public StoryboardFilterQuality[] FilterQualities { get; } = Enum.GetValues<StoryboardFilterQuality>();
     public StoryboardPlayerSetting.WASAPIPeriod[] WASAPIPeriods { get; } = Enum.GetValues<StoryboardPlayerSetting.WASAPIPeriod>();
 
     public bool IsSupportMultiThreaded => platform.SupportMultiThread;
@@ -91,7 +97,9 @@ public partial class HomePageViewModel : PageViewModelBase
 
     private async void Initaliaze()
     {
-        StoryboardPlayerSetting = await persistence.Load(StoryboardPlayerSetting.JsonTypeInfo);
+        StoryboardPlayerSetting = await SettingsStore.Load();
+        if (graphicsService != null)
+            Graphics = new GraphicsSettingsViewModel(StoryboardPlayerSetting, graphicsService);
 
         if (parameterManager.Parameters.TryGetArg("loadBeatmapSetId", out var loadBeatmapSetId))
             if (!int.TryParse(loadBeatmapSetId, out var beatmapSetId))
@@ -110,7 +118,6 @@ public partial class HomePageViewModel : PageViewModelBase
             dialogManager.ShowDialog(loadingDialog).NoWait();
             await loadingDialog.WaitForAttachedView();
 
-            //var downloadUrl = $"https://dl.sayobot.cn/beatmaps/download/full/{beatmapSetId}";
             var downloadUrl = $"https://txy1.sayobot.cn/download/osz/{beatmapSetId}";
             logger.LogInformationEx($"downloadUrl: {downloadUrl}");
 
@@ -159,8 +166,8 @@ public partial class HomePageViewModel : PageViewModelBase
         var audio = await audioManager.LoadAudio(instance);
         logger.LogInformationEx($"load storyboard instance successfully, audio: {audio}");
 
-        //switch to play page and never back~
-        var playViewModel = await pageNavigationManager.SetPage<PlayPageViewModel>();
+        var playViewModel = await pageNavigationManager.PushPage<PlayPageViewModel>();
+        playViewModel.StoryboardPlayerSetting = StoryboardPlayerSetting;
         playViewModel.StoryboardInstance = instance;
         playViewModel.StoryboardPlayTime = 0;
         playViewModel.AudioPlayer = audio;
@@ -174,9 +181,26 @@ public partial class HomePageViewModel : PageViewModelBase
     }
 
     [RelayCommand]
+    private async Task Restart()
+    {
+        if (Graphics?.RestartPending != true || !await SettingsStore.Flush(force: true))
+            return;
+        try
+        {
+            windowManager.Restart();
+        }
+        catch (Exception e)
+        {
+            await dialogManager.ShowMessageDialog($"Could not restart the player. {e.Message}", DialogMessageType.Error);
+        }
+    }
+
+    [RelayCommand]
     private async Task SaveSetting(CancellationToken token = default)
     {
-        await persistence.Save(StoryboardPlayerSetting, StoryboardPlayerSetting.JsonTypeInfo);
-        await dialogManager.ShowMessageDialog("Save success!");
+        if (await SettingsStore.Flush(force: true))
+            await dialogManager.ShowMessageDialog("Settings saved.");
+        else if (SettingsStore.Error != null)
+            await dialogManager.ShowMessageDialog(SettingsStore.Error, DialogMessageType.Error);
     }
 }

@@ -13,9 +13,10 @@
         <vm:MainViewModel />
     </Design.DataContext>
 
-    <views:ReactiveDialogHost OverlayBackground="WhiteSmoke">
-        <Grid>
-            <TransitioningContentControl Content="{Binding  PageNavigationManager.CurrentPageViewModel}" />
-        </Grid>
-    </views:ReactiveDialogHost>
+    <InputPaneAwareDecorator Behavior="Resize">
+        <views:ReactiveDialogHost OverlayBackground="{DynamicResource SmokeFillColorDefaultBrush}"
+                                  IsMultipleDialogsEnabled="True">
+            <TransitioningContentControl Content="{Binding PageNavigationManager.CurrentPageViewModel}" />
+        </views:ReactiveDialogHost>
+    </InputPaneAwareDecorator>
 </UserControl>

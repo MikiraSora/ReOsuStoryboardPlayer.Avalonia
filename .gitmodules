@@ -1,3 +1,4 @@
 [submodule "Dependencies/ReOsuStoryboardPlayer"]
 	path = Dependencies/ReOsuStoryboardPlayer
-	url = https://github.com/MikiraSora/ReOsuStoryboardPlayer
+	url = https://github.com/Milkitic/ReOsuStoryboardPlayer.git
+	branch = codex/net11-core

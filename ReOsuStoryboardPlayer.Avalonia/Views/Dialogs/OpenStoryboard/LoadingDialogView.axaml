@@ -2,11 +2,11 @@
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                 xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-                xmlns:ui2="using:ReOsuStoryboardPlayer.Avalonia.UI"
+                xmlns:ui="using:ReOsuStoryboardPlayer.Avalonia.UI"
                 xmlns:dialogs="clr-namespace:ReOsuStoryboardPlayer.Avalonia.ViewModels.Dialogs.OpenStoryboard"
                 xmlns:views="clr-namespace:ReOsuStoryboardPlayer.Avalonia.Views;assembly=ReOsuStoryboardPlayer.Avalonia"
                 mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
-                Height="150" ui2:PercentRelativePageLayout.WidthPercent="0.75"
+                Height="150" ui:PercentRelativePageLayout.WidthPercent="0.75"
                 x:DataType="dialogs:LoadingDialogViewModel"
                 x:Class="ReOsuStoryboardPlayer.Avalonia.Views.Dialogs.OpenStoryboard.LoadingDialogView">
     <Design.DataContext>

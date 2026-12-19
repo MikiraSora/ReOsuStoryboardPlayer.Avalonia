@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Serialization.Metadata;
+﻿using System;
+using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.Mvvm.ComponentModel;
 using ReOsuStoryboardPlayer.Avalonia.Utils;
 using SkiaSharp;
@@ -7,6 +8,26 @@ namespace ReOsuStoryboardPlayer.Avalonia.Models;
 
 public partial class StoryboardPlayerSetting : ObservableObject
 {
+    [ObservableProperty]
+    public partial GraphicsApi GraphicsApi { get; set; }
+
+    [ObservableProperty]
+    public partial GraphicsAdapter VulkanGpu { get; set; }
+
+    [ObservableProperty]
+    public partial GraphicsAdapter AngleGpu { get; set; }
+
+    private float volume = 1;
+
+    public float Volume
+    {
+        get => volume;
+        set => SetProperty(ref volume, float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1);
+    }
+
+    [ObservableProperty]
+    public partial bool Muted { get; set; }
+
     [ObservableProperty]
     public partial bool AntiAliasing { get; set; } = false;
 
@@ -30,7 +51,23 @@ public partial class StoryboardPlayerSetting : ObservableObject
     public partial float DefaultAudioLeadInSeconds { get; set; } = 1.8f;
 
     [ObservableProperty]
-    public partial SKFilterQuality FilterQuality { get; set; } = SKFilterQuality.Low;
+    public partial StoryboardFilterQuality FilterQuality { get; set; } = StoryboardFilterQuality.Low;
+
+    [ObservableProperty]
+    public partial bool SyncToDisplay { get; set; } = true;
+
+    [ObservableProperty]
+    public partial int PlaybackFrameRateLimit { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowPerformanceOverlay { get; set; }
+#if DEBUG
+        = true;
+#endif
+
+    // null keeps platform timing. An explicit zero requests uncapped rendering.
+    internal int? EffectivePlaybackFrameRateLimit => SyncToDisplay || PlaybackFrameRateLimit < 0
+        ? null : PlaybackFrameRateLimit;
 
     /// <summary>
     ///     if beatmap's AudioLeadIn is zero, set DefaultAudioLeadInSeconds as well.
@@ -132,5 +169,42 @@ public partial class StoryboardPlayerSetting : ObservableObject
             Setting.ShowProfileSuggest = value;
             OnPropertyChanged();
         }
+    }
+}
+
+public enum GraphicsApi
+{
+    Auto,
+    Vulkan,
+    OpenGL,
+    Angle,
+    Software
+}
+
+public sealed record GraphicsAdapter(string Id, string Name)
+{
+    public override string ToString() => Name;
+}
+
+public enum StoryboardFilterQuality
+{
+    None = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3,
+}
+
+public static class StoryboardFilterQualityExtensions
+{
+    public static SKSamplingOptions ToSamplingOptions(this StoryboardFilterQuality quality)
+    {
+        return quality switch
+        {
+            StoryboardFilterQuality.None => new SKSamplingOptions(SKFilterMode.Nearest),
+            StoryboardFilterQuality.Low => new SKSamplingOptions(SKFilterMode.Linear),
+            StoryboardFilterQuality.Medium => new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear),
+            StoryboardFilterQuality.High => new SKSamplingOptions(SKCubicResampler.Mitchell),
+            _ => new SKSamplingOptions(SKFilterMode.Linear),
+        };
     }
 }

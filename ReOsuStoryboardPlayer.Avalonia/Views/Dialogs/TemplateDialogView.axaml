@@ -19,7 +19,7 @@
                 Content="{Binding MainPageContent.Title}"
                 FontSize="25"
                 FontWeight="Bold" />
-            <Rectangle Height="2" Fill="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
+            <Rectangle Height="1" Fill="{DynamicResource DividerStrokeColorDefaultBrush}" />
             <ContentControl Margin="5" Content="{Binding MainPageContent}" />
         </StackPanel>
     </Border>

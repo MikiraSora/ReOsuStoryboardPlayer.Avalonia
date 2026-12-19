@@ -5,20 +5,17 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Rendering.SceneGraph;
+using Avalonia.OpenGL;
+using Avalonia.Rendering.Composition;
 using Avalonia.Skia;
-using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Audio;
+using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
-using ReOsuStoryboardPlayer.Core.Base;
 using ReOsuStoryboardPlayer.Core.Kernel;
-using ReOsuStoryboardPlayer.Core.PrimitiveValue;
-using ReOsuStoryboardPlayer.Core.Utils;
 using SkiaSharp;
-using Vector = ReOsuStoryboardPlayer.Core.PrimitiveValue.Vector;
 
 namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
 
@@ -30,12 +27,16 @@ public partial class StoryboardPlayer : UserControl
             (o, v) =>
             {
                 o.storyboardInstance = v;
-                o.RebuildStoryboardUpdater();
+                o.RefreshFrame();
             });
 
     public static readonly DirectProperty<StoryboardPlayer, IAudioPlayer> AudioPlayerProperty =
         AvaloniaProperty.RegisterDirect<StoryboardPlayer, IAudioPlayer>(nameof(AudioPlayer), o => o.audioPlayer,
-            (o, v) => { o.audioPlayer = v; });
+            (o, v) =>
+            {
+                o.audioPlayer = v;
+                o.RefreshFrame();
+            });
 
     public static readonly DirectProperty<StoryboardPlayer, StoryboardPlayerSetting> PlayerSettingProperty =
         AvaloniaProperty.RegisterDirect<StoryboardPlayer, StoryboardPlayerSetting>(nameof(PlayerSetting),
@@ -45,57 +46,22 @@ public partial class StoryboardPlayer : UserControl
                 if (o.storyboardPlayerSetting is not null)
                     o.storyboardPlayerSetting.PropertyChanged -= o.StoryboardPlayerSettingOnPropertyChanged;
                 o.storyboardPlayerSetting = v;
-                if (o.storyboardPlayerSetting is not null)
+                if (o.storyboardPlayerSetting is not null && o.IsAttachedToVisualTree())
                     o.storyboardPlayerSetting.PropertyChanged += o.StoryboardPlayerSettingOnPropertyChanged;
+                o.RefreshFrame();
             });
 
-
-    private readonly SKPaint comonPaint;
-
-    //private readonly SKBitmap debugBitmap;
-    //private readonly SKImage debugImage;
-
-    private readonly ILogger<StoryboardPlayer> logger;
-
-    private readonly SKPaint sprintPaint;
-
-    private readonly Stopwatch stopwatch = new();
-
-    private readonly StoryboardDrawOperation storyboardDrawOperation;
-
+    private CompositionCustomVisual visual;
+    private PlaybackStatistics statistics;
+    private Window window;
     private IAudioPlayer audioPlayer;
-
-    private volatile bool isRendering;
-
-    private ByteVec4? prevSpritePrintColor;
-
     private StoryboardInstance storyboardInstance;
     private StoryboardPlayerSetting storyboardPlayerSetting = new();
 
-    private StoryboardUpdater storyboardUpdater;
-
     public StoryboardPlayer()
     {
-        logger = (App.Current as App).RootServiceProvider.GetService<ILogger<StoryboardPlayer>>();
-        storyboardDrawOperation = new StoryboardDrawOperation();
-        storyboardDrawOperation.OnRender += StoryboardDrawOperationOnOnRender;
-
-        //debugBitmap = SKBitmap.Decode("C:\\Users\\mikir\\Desktop\\OngekiFumenEditor\\Resources\\editor\\BS.png");
-        //debugImage = SKImage.FromBitmap(debugBitmap);
-
-        comonPaint = new SKPaint
-        {
-            Color = SKColors.DarkGoldenrod,
-            StrokeWidth = 2
-        };
-
-        sprintPaint = new SKPaint
-        {
-            IsAntialias = false,
-            FilterQuality = SKFilterQuality.Low
-        };
-
         InitializeComponent();
+        PropertyChanged += OnVisibilityChanged;
     }
 
     public StoryboardInstance StoryboardInstance
@@ -116,376 +82,279 @@ public partial class StoryboardPlayer : UserControl
         set => SetValue(AudioPlayerProperty, value);
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (ElementComposition.GetElementVisual(this)?.Compositor is { } compositor)
+        {
+            var services = (Application.Current as App)?.RootServiceProvider;
+            var pacing = services?.GetService<IPlaybackFramePacing>();
+            var pipeline = OperatingSystem.IsWindows() ? services?.GetService<IStoryboardUpdatePipeline>() : null;
+            visual = compositor.CreateCustomVisual(new StoryboardVisual(compositor, pacing, pipeline, ReportPerformance));
+            visual.Size = new Vector(Bounds.Width, Bounds.Height);
+            ElementComposition.SetElementChildVisual(FrameHost, visual);
+            window = TopLevel.GetTopLevel(this) as Window;
+            if (window != null)
+            {
+                window.PropertyChanged += OnVisibilityChanged;
+                window.Screens.Changed += OnSurfaceChanged;
+                window.ScalingChanged += OnSurfaceChanged;
+            }
+            RefreshFrame();
+        }
+        if (storyboardPlayerSetting is not null)
+            storyboardPlayerSetting.PropertyChanged += StoryboardPlayerSettingOnPropertyChanged;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (window != null)
+        {
+            window.PropertyChanged -= OnVisibilityChanged;
+            window.Screens.Changed -= OnSurfaceChanged;
+            window.ScalingChanged -= OnSurfaceChanged;
+        }
+        window = null;
+        if (storyboardPlayerSetting is not null)
+            storyboardPlayerSetting.PropertyChanged -= StoryboardPlayerSettingOnPropertyChanged;
+        visual?.SendHandlerMessage(StoryboardVisual.Detach);
+        ElementComposition.SetElementChildVisual(FrameHost, null);
+        visual = null;
+        statistics = null;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnVisibilityChanged(object sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Window.WindowStateProperty || e.Property == IsVisibleProperty)
+            RefreshFrame();
+    }
+
+    private void OnSurfaceChanged(object sender, EventArgs e)
+    {
+        // Win32 can reset the render timer or replace the EGL surface on a DPI change.
+        visual?.SendHandlerMessage(StoryboardVisual.SurfaceChanged);
+    }
+
     private void StoryboardPlayerSettingOnPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
             case nameof(PlayerSetting.AntiAliasing):
             case nameof(PlayerSetting.FilterQuality):
-                sprintPaint.FilterQuality = PlayerSetting.FilterQuality;
-                sprintPaint.IsAntialias = PlayerSetting.AntiAliasing;
+            case nameof(PlayerSetting.SyncToDisplay):
+            case nameof(PlayerSetting.PlaybackFrameRateLimit):
+            case nameof(PlayerSetting.ShowPerformanceOverlay):
+            case nameof(PlayerSetting.WideScreenOption):
+                RefreshFrame();
                 break;
         }
     }
 
-    private void RebuildStoryboardUpdater()
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
-        storyboardUpdater = new StoryboardUpdater(storyboardInstance?.ObjectList ?? []);
+        base.OnSizeChanged(e);
+        if (visual != null)
+        {
+            visual.Size = new Vector(e.NewSize.Width, e.NewSize.Height);
+            // A resize can replace the window's EGL surface and reset its swap interval.
+            visual.SendHandlerMessage(StoryboardVisual.SurfaceChanged);
+        }
     }
 
-    private void UpdateStoryboard()
+    internal void Suspend() => visual?.SendHandlerMessage(StoryboardVisual.Suspend);
+
+    internal void RefreshFrame()
     {
-        var curTime = (float) (audioPlayer?.CurrentTime.TotalMilliseconds ?? 0);
-        storyboardUpdater?.Update(curTime);
-    }
-
-    public override void Render(DrawingContext context)
-    {
-        base.Render(context);
-
-        var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-        storyboardDrawOperation.Bounds = new Rect(0, 0, Bounds.Width, Bounds.Height) * scale;
-        context?.Custom(storyboardDrawOperation);
-
-        Dispatcher.UIThread.InvokeAsync(InvalidateVisual, DispatcherPriority.Background);
-    }
-
-    private void DrawStoryboards(ImmediateDrawingContext drawingContext, SKCanvas canvas)
-    {
-        if (storyboardUpdater is null || storyboardInstance is null)
+        if (visual == null)
             return;
 
-#if DEBUG
-        stopwatch.Restart();
-#endif
-        UpdateStoryboard();
-
-#if DEBUG
-        var storyboardUpdateCostTime = stopwatch.Elapsed.TotalMilliseconds;
-        stopwatch.Restart();
-#endif
-
-        var settingWideScreenOption = storyboardPlayerSetting?.WideScreenOption ?? WideScreenOption.Auto;
-        var isWidcreenStoryboard = settingWideScreenOption == WideScreenOption.Auto
-            ? storyboardInstance.Info.IsWidescreenStoryboard
-            : settingWideScreenOption is WideScreenOption.ForceWideScreen;
-
-        var storyboardWidth = isWidcreenStoryboard ? 854f : 640f;
-        var storyboardHeight = 480f;
-
-        var screenWidth = (float) storyboardDrawOperation.Bounds.Width;
-        var screenHeight = (float) storyboardDrawOperation.Bounds.Height;
-
-        //垂直居中且按宽度等比例缩放
-        var canvasScale = Math.Min(screenWidth / storyboardWidth, screenHeight / storyboardHeight);
-        var widscreenOffsetX = isWidcreenStoryboard ? 107 : 0;
-        var canvasOffsetX = (screenWidth / canvasScale - storyboardWidth) / 2;
-        var canvasOffsetY = (screenHeight / canvasScale - storyboardHeight) / 2;
-
-        canvas.Save();
-        canvas.ResetMatrix();
-        canvas.Scale(canvasScale);
-        canvas.Translate(canvasOffsetX + widscreenOffsetX, canvasOffsetY);
-
-        var clipRect = SKRect.Create(new SKPoint(-widscreenOffsetX, 0),
-            new SKSize(storyboardWidth, storyboardHeight));
-        canvas.ClipRect(clipRect);
-
-
-        //DrawDebug(canvas);
-
-        DrawStoryboardObjectsImmediatly(canvas);
-
-/*
-        comonPaint.Color = SKColors.DarkGoldenrod;
-        canvas.Save();
-        canvas.ResetMatrix();
-        canvas.Scale(canvasScale);
-        canvas.Translate(canvasOffsetX, canvasOffsetY);
-        canvas.DrawLine(new SKPoint(storyboardWidth, 0), new SKPoint(storyboardWidth, storyboardHeight), comonPaint);
-        canvas.DrawLine(new SKPoint(0, storyboardHeight), new SKPoint(storyboardWidth, storyboardHeight), comonPaint);
-        canvas.DrawLine(new SKPoint(0, 0), new SKPoint(0, storyboardHeight), comonPaint);
-        comonPaint.Color = SKColors.Red;
-        canvas.DrawLine(new SKPoint(storyboardWidth / 2 + 24, storyboardHeight / 2),
-            new SKPoint(storyboardWidth / 2 - 24, storyboardHeight / 2), comonPaint);
-        canvas.DrawLine(new SKPoint(storyboardWidth / 2, storyboardHeight / 2 + 24),
-            new SKPoint(storyboardWidth / 2, storyboardHeight / 2 - 24), comonPaint);
-        canvas.Restore();
-*/
-        canvas.Restore();
-
-#if DEBUG
-        var storyboardRenderCostTime = stopwatch.Elapsed.TotalMilliseconds;
-        var fps = 1000.0f / (storyboardRenderCostTime + storyboardUpdateCostTime);
-        var topLevel = TopLevel.GetTopLevel(this);
-
-        string[] lines =
-        [
-            $"Bounds: {storyboardDrawOperation.Bounds} Dpi: {topLevel?.RenderScaling ?? 1:F2}x ClientSize:{topLevel?.ClientSize}",
-            $"FPS/Update/Render: {(double.IsInfinity(fps) ? "--" : fps.ToString("F2"))}/{storyboardUpdateCostTime:F2}ms/{storyboardRenderCostTime:F2}ms",
-            $"Rendering Objs: {storyboardUpdater.UpdatingStoryboardObjects.Count}",
-            $"Executing Cmds: {storyboardUpdater.UpdatingStoryboardObjects.Sum(x => x.ExecutedCommands.Count)}"
-        ];
-        DrawTextOverlay(canvas, lines);
-#endif
-    }
-
-    private void DrawStoryboardObjectsImmediatly(SKCanvas canvas)
-    {
-        foreach (var updateStoryboard in storyboardUpdater.UpdatingStoryboardObjects)
-            DrawStoryboardObjectImmediatly(canvas, updateStoryboard);
-    }
-
-/* FUCK SKIA SHIT API DESIGN
-    private void DrawStoryboardObjectsByBatch(SKCanvas canvas)
-    {
-        List<SKColor> batchColors = new();
-        List<SKRect> batchSprites = new();
-        List<SKRotationScaleMatrix> batchTramsforms = new();
-        SKImage curImage = null;
-        var curIsAdditive = false;
-        using var print = new SKPaint();
-
-        void flushDraw()
+        if (!IsVisible || window is { IsVisible: false } or { WindowState: WindowState.Minimized })
         {
-            if (batchSprites.Count == 0)
-                return;
-            var blendMode = curIsAdditive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
-
-            canvas.DrawAtlas(curImage, batchSprites.ToArray(), batchTramsforms.ToArray(), batchColors.ToArray(),
-                blendMode, print);
-
-            batchSprites.Clear();
-            batchTramsforms.Clear();
-            batchColors.Clear();
-        }
-
-        void postDraw(SKImage image, bool isAdditive, SKRect spriteRect, SKRotationScaleMatrix matrix, SKColor color)
-        {
-            var needFlush = image != curImage || isAdditive != curIsAdditive;
-            if (needFlush)
-            {
-                flushDraw();
-                curImage = image;
-                curIsAdditive = isAdditive;
-            }
-
-            batchSprites.Add(spriteRect);
-            batchTramsforms.Add(matrix);
-            batchColors.Add(color);
-        }
-
-        foreach (var obj in storyboardUpdater.UpdatingStoryboardObjects)
-        {
-            if (storyboardInstance.Resource.GetSprite(obj) is not ISpriteResource spriteResource)
-                continue;
-            if (!obj.IsVisible) continue;
-
-            var color = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
-
-            var origin = new SKPoint(-obj.OriginOffset.X * (obj.IsHorizonFlip ? -1 : 1),
-                             obj.OriginOffset.Y * (obj.IsVerticalFlip ? -1 : 1)) -
-                         new SKPoint(0.5f, 0.5f);
-
-            var scaleX = obj.Scale.X * (obj.IsHorizonFlip ? -1 : 1);
-            var scaleY = obj.Scale.Y * (obj.IsVerticalFlip ? -1 : 1);
-
-            var translateX = obj.Postion.X;
-            var translateY = obj.Postion.Y;
-
-            var rotate = obj.Rotate;
-
-            skCanvas.Translate(translateX, translateY);
-
-            var rotateScaleMatrix = SKRotationScaleMatrix.Create()
-            skCanvas.RotateRadians(rotate);
-            skCanvas.Scale(scaleX, scaleY);
-
-            var originOffsetX = tex.Width * origin.X;
-            var originOffsetY = tex.Height * origin.Y;
-            skCanvas.DrawImage(tex, originOffsetX, originOffsetY, sprintPaint);
-        }
-
-        flushDraw();
-    }
-*/
-
-    private void DrawDebug(SKCanvas skCanvas)
-    {
-        if (storyboardInstance.Resource.GetSprite(@"s\tex.jpg") is not SpriteResource spriteResource)
+            Suspend();
             return;
-        var obj = new StoryboardObject
+        }
+
+        var wide = (storyboardPlayerSetting?.WideScreenOption ?? WideScreenOption.Auto) switch
         {
-            OriginOffset = AnchorConvert.Convert(Anchor.TopCentre),
-            IsHorizonFlip = false,
-            IsVerticalFlip = false,
-            IsAdditive = false,
-            Postion = new Vector(320, 0),
-            Scale = new Vector(0.625f, -0.625f),
-            Color = new ByteVec4(255, 255, 255, 255),
-            Rotate = 0f
+            WideScreenOption.Auto => storyboardInstance?.Info.IsWidescreenStoryboard ?? false,
+            WideScreenOption.ForceWideScreen => true,
+            _ => false
         };
+        var showPerformance = storyboardPlayerSetting?.ShowPerformanceOverlay == true && storyboardInstance != null;
+        PerformanceOverlay.IsVisible = showPerformance;
+        statistics = showPerformance && audioPlayer?.IsPlaying == true
+            ? new PlaybackStatistics((Application.Current as App)?.RootServiceProvider?.GetService<IGraphicsService>()?.GetStatus())
+            : null;
+        if (showPerformance)
+            PerformanceText.Text = statistics == null ? "FPS  ·  Paused" : "FPS  --    Avg frame  -- ms";
 
-        DrawStoryboardObjectImmediatly(skCanvas, obj, spriteResource.Image);
+        visual.SendHandlerMessage(new Playback(storyboardInstance?.Updater, storyboardInstance?.Resource, audioPlayer, wide,
+            storyboardPlayerSetting?.FilterQuality ?? StoryboardFilterQuality.Low,
+            storyboardPlayerSetting?.AntiAliasing ?? false,
+            storyboardPlayerSetting?.EffectivePlaybackFrameRateLimit, statistics,
+            storyboardInstance?.CanReuseBrowserFrame == true));
     }
 
-    private void DrawStoryboardObjectImmediatly(SKCanvas skCanvas, StoryboardObject obj)
+    private void ReportPerformance(PlaybackStatistics source, string text)
     {
-        if (storyboardInstance.Resource.GetSprite(obj.ImageFilePath) is not SpriteResource spriteResource)
-            return;
-        if (!obj.IsVisible) return;
-
-        DrawStoryboardObjectImmediatly(skCanvas, obj, spriteResource.Image);
-    }
-
-    private void DrawStoryboardObjectImmediatly(SKCanvas skCanvas, StoryboardObject obj, SKImage tex)
-    {
-        skCanvas.Save();
-
-        sprintPaint.BlendMode = obj.IsAdditive ? SKBlendMode.Plus : SKBlendMode.SrcOver;
-
-        if (prevSpritePrintColor is not ByteVec4 prevColor || prevColor != obj.Color)
+        Dispatcher.Post(() =>
         {
-            sprintPaint.ColorFilter?.Dispose();
-            sprintPaint.ColorFilter = SKColorFilter.CreateBlendMode(
-                new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W),
-                SKBlendMode.Modulate);
-            prevSpritePrintColor = obj.Color;
+            if (statistics == source)
+                PerformanceText.Text = text;
+        });
+    }
+
+    private sealed record Playback(StoryboardUpdater Updater, StoryboardResource Resource, IAudioPlayer Audio,
+        bool Wide, StoryboardFilterQuality Quality, bool Antialias, int? FrameRateLimit, PlaybackStatistics Statistics,
+        bool CanReuseBrowserFrame);
+
+    private sealed class StoryboardVisual(Compositor compositor, IPlaybackFramePacing pacing,
+        IStoryboardUpdatePipeline pipeline, Action<PlaybackStatistics, string> reportPerformance) : CompositionCustomVisualHandler
+    {
+        public static readonly object Detach = new();
+        public static readonly object Suspend = new();
+        public static readonly object SurfaceChanged = new();
+        private StoryboardSpriteRenderer renderer;
+        private GRContext browserContext;
+        private string browserBackend;
+        private BrowserFrameCache browserFrame;
+        private StoryboardFrame frame = new();
+        private Playback state;
+        private PlaybackFrameLimiter frameLimiter;
+        private bool pacingActive;
+        private bool pacingDirty;
+
+        public override void OnMessage(object message)
+        {
+            if (message == SurfaceChanged)
+            {
+                pacingDirty = true;
+                return;
+            }
+            pipeline?.Reset();
+            browserFrame = default;
+            if (message == Detach || message == Suspend)
+            {
+                state = null;
+                RestorePacing();
+                if (message == Suspend)
+                    return;
+                renderer?.Dispose();
+                renderer = null;
+                browserContext = null;
+                browserBackend = null;
+                return;
+            }
+            state = (Playback)message;
+            if (state.Updater == null)
+                RestorePacing();
+            pacingDirty = true;
+            frameLimiter = state.FrameRateLimit is > 0 ? new PlaybackFrameLimiter(state.FrameRateLimit.Value) : null;
+            Invalidate();
         }
 
-        var origin = new SKPoint(-obj.OriginOffset.X * (obj.IsHorizonFlip ? -1 : 1) * (obj.Scale.X < 0 ? -1 : 1),
-                         obj.OriginOffset.Y * (obj.IsVerticalFlip ? -1 : 1) * (obj.Scale.Y < 0 ? -1 : 1)) -
-                     new SKPoint(0.5f, 0.5f);
-
-        var scaleX = obj.Scale.X * (obj.IsHorizonFlip ? -1 : 1);
-        var scaleY = obj.Scale.Y * (obj.IsVerticalFlip ? -1 : 1);
-
-        var translateX = obj.Postion.X;
-        var translateY = obj.Postion.Y;
-
-        var rotate = obj.Rotate;
-
-        skCanvas.Translate(translateX, translateY);
-        skCanvas.RotateRadians(rotate);
-        skCanvas.Scale(scaleX, scaleY);
-
-        var originOffsetX = tex.Width * origin.X;
-        var originOffsetY = tex.Height * origin.Y;
-        skCanvas.DrawImage(tex, originOffsetX, originOffsetY, sprintPaint);
-
-        skCanvas.Restore();
-    }
-
-    private void StoryboardDrawOperationOnOnRender(ImmediateDrawingContext drawingContext)
-    {
-        if (isRendering)
-            return;
-        isRendering = true;
-
-        var leaseFeature = drawingContext.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) as ISkiaSharpApiLeaseFeature;
-        if (leaseFeature != null)
+        public override void OnAnimationFrameUpdate()
         {
+            if (state?.Updater == null)
+                return;
+
+            if (frameLimiter == null || frameLimiter.IsDue(CompositionNow) || state.Audio?.IsPlaying != true)
+                Invalidate();
+            else
+                RegisterForNextAnimationFrameUpdate();
+        }
+
+        public override void OnRender(ImmediateDrawingContext drawingContext)
+        {
+            if (state?.Updater == null ||
+                drawingContext.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) is not ISkiaSharpApiLeaseFeature leaseFeature)
+                return;
+
             using var lease = leaseFeature.Lease();
+            // The actual Skia backend may differ from the first choice on startup.
+            if (OperatingSystem.IsBrowser() && browserContext != lease.GrContext)
+            {
+                browserContext = lease.GrContext;
+                browserBackend = null;
+                renderer?.Dispose();
+                renderer = null;
+            }
+            renderer ??= new StoryboardSpriteRenderer(backend: lease.SkSurface?.Context?.Backend ?? browserContext?.Backend);
+            if (OperatingSystem.IsBrowser() && state.Statistics != null && browserBackend == null)
+            {
+                // A platform lease flushes Skia. Query only once per context, with the HUD enabled.
+                using var platform = renderer.Backend == GRBackend.OpenGL ? lease.TryLeasePlatformGraphicsApi() : null;
+                browserBackend = PlaybackStatistics.BrowserBackendName(renderer.Backend,
+                    (platform?.Context as IGlContext)?.Version);
+            }
+            var playing = state.Audio?.IsPlaying == true;
+            if (pacingDirty || (pacingActive && !playing))
+            {
+                pacingDirty = false;
+                if (playing && pacing != null)
+                {
+                    pacing.Apply(compositor, lease, state.FrameRateLimit);
+                    pacingActive = true;
+                }
+                else
+                    RestorePacing();
+            }
             var canvas = lease.SkCanvas;
-
             canvas.Clear(SKColors.Black);
-
-            DrawStoryboards(drawingContext, canvas);
+            DrawStoryboards(canvas, playing);
+            if (playing)
+                RegisterForNextAnimationFrameUpdate();
         }
 
-        isRendering = false;
-    }
-
-    private class StoryboardDrawOperation : ICustomDrawOperation
-    {
-        public void Dispose()
+        private void RestorePacing()
         {
+            if (pacingActive)
+                pacing.Restore();
+            pacingActive = false;
         }
 
-        public bool Equals(ICustomDrawOperation other)
+        private long UpdateStoryboard(bool measure, bool playing)
         {
-            return this == other;
+            var position = (float)(state.Audio?.CurrentTime.TotalMilliseconds ?? 0);
+            if (OperatingSystem.IsWindows() && pipeline != null && state.FrameRateLimit == 0)
+                return pipeline.Update(state.Updater, ref frame, position, CompositionNow, playing, measure);
+
+            if (OperatingSystem.IsBrowser() && state.FrameRateLimit == 0 && state.CanReuseBrowserFrame &&
+                browserFrame.CanReuse(position, playing))
+                return 0;
+
+            var start = measure ? Stopwatch.GetTimestamp() : 0;
+            state.Updater.Update(position, frame);
+            return measure ? Stopwatch.GetTimestamp() - start : 0;
         }
 
-        public bool HitTest(Point p)
+        private void DrawStoryboards(SKCanvas canvas, bool playing)
         {
-            return false;
-        }
+            // A repaint of the controls may redraw the previous frame between storyboard updates.
+            var advance = frameLimiter == null || frameLimiter.TryBeginFrame(CompositionNow);
+            var stats = advance ? state.Statistics : null;
+            var updateTicks = advance ? UpdateStoryboard(stats != null, playing) : 0;
+            var updated = stats != null ? Stopwatch.GetTimestamp() : 0;
 
-        public void Render(ImmediateDrawingContext context)
-        {
-            OnRender?.Invoke(context);
-        }
+            renderer.DrawFrame(canvas, frame.Sprites, state.Resource,
+                state.Quality, state.Antialias, state.Wide, (float)EffectiveSize.X, (float)EffectiveSize.Y);
 
-        public Rect Bounds { get; set; }
-        public event Action<ImmediateDrawingContext> OnRender;
-    }
+            if (stats == null)
+                return;
 
+            var drawn = Stopwatch.GetTimestamp();
+            if (stats.RecordFrame(CompositionNow, updateTicks, drawn - updated) is not { } sample)
+                return;
+
+            var text = $"FPS  {sample.Fps:F1}    Avg frame  {sample.FrameMs:F2} ms\n" +
+                       $"Update  {sample.UpdateMs:F2} ms    Draw  {sample.DrawMs:F2} ms\n" +
+                       $"Sprites  {renderer.SpritesDrawn}    Size  {EffectiveSize.X:F0} × {EffectiveSize.Y:F0}    {browserBackend ?? stats.BackendName(renderer.Backend)}";
 #if DEBUG
-    private readonly SKPaint textPaint = new()
-    {
-        IsAntialias = true,
-        Typeface = SKTypeface.FromFamilyName("Consolas", SKFontStyleWeight.Normal, SKFontStyleWidth.Normal,
-                       SKFontStyleSlant.Upright)
-                   ?? SKTypeface.FromFamilyName("Courier New")
-                   ?? SKTypeface.Default,
-        TextSize = 14,
-        Color = SKColors.White,
-        IsStroke = false
-    };
-
-    private readonly SKPaint bgPaint = new() {IsAntialias = true, Color = new SKColor(0, 0, 0, 160), IsStroke = false};
-
-    public void DrawTextOverlay(
-        SKCanvas canvas,
-        params string[] lines)
-    {
-        if (canvas == null) throw new ArgumentNullException(nameof(canvas));
-
-        // Font metrics 用来计算行高
-        var fm = textPaint.FontMetrics; // ascent is negative
-        // 行高：ascent(-) + descent(+) + leading
-        var lineHeight = MathF.Ceiling(MathF.Abs(fm.Ascent) + MathF.Abs(fm.Descent) + MathF.Abs(fm.Leading));
-
-        // 计算最大宽度
-        var maxWidth = 0f;
-        foreach (var line in lines)
-        {
-            if (string.IsNullOrEmpty(line)) continue;
-            var w = textPaint.MeasureText(line);
-            if (w > maxWidth) maxWidth = w;
-        }
-
-        // 如果所有行都空（例如只是换行），用量度空格以确保最小可见宽度
-        if (maxWidth == 0f)
-            maxWidth = textPaint.MeasureText(" ");
-
-        // 背景矩形（左上角）
-        var x = 0f;
-        var y = 0f;
-        var padding = 6f;
-        var cornerRadius = 6f;
-        var bgLeft = x;
-        var bgTop = y;
-        var bgWidth = maxWidth + padding * 2f;
-        var bgHeight = lineHeight * lines.Length + padding * 2f;
-
-        // 绘制背景圆角矩形
-        var rect = new SKRect(bgLeft, bgTop, bgLeft + bgWidth, bgTop + bgHeight);
-        canvas.DrawRoundRect(rect, cornerRadius, cornerRadius, bgPaint);
-
-        // 绘制每一行文字（基线计算）
-        // 首行基线位置： padding + (|ascent|)  (因为 ascent 是负数，baseline 从 top + padding + |ascent|)
-        var baselineStart = bgTop + padding + MathF.Abs(fm.Ascent);
-        var curBaseline = baselineStart;
-
-        foreach (var line in lines)
-        {
-            // 注意：MeasureText 对于空字符串返回 0，我们仍然需要绘制空白占位（可忽略）
-            if (!string.IsNullOrEmpty(line))
-                canvas.DrawText(line, bgLeft + padding, curBaseline, textPaint);
-            curBaseline += lineHeight;
+            var objects = state.Updater.UpdatingStoryboardObjects;
+            text += $"\nObjects  {objects.Count}    Commands  {objects.Sum(x => x.ExecutedCommands.Count)}";
+#endif
+            reportPerformance(stats, text);
         }
     }
-#endif
 }

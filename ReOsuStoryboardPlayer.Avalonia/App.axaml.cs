@@ -65,7 +65,14 @@ public class App : Application
         }
 
         var mainViewModel = RootServiceProvider.Resolve<MainViewModel>();
-        var mainView = RootServiceProvider.Resolve<MainView>();
+
+        MainView CreateMainView()
+        {
+            var view = RootServiceProvider.Resolve<MainView>();
+            VisualRoot = view;
+            view.DataContext = mainViewModel;
+            return view;
+        }
 
         switch (ApplicationLifetime)
         {
@@ -73,18 +80,15 @@ public class App : Application
                 desktop.MainWindow = new MainWindow
                 {
                     DataContext = mainViewModel,
-                    Content = mainView
+                    Content = RootServiceProvider.Resolve<MainView>()
                 };
                 VisualRoot = desktop.MainWindow;
                 break;
             case IActivityApplicationLifetime activity:
-                activity.MainViewFactory = () => mainView;
-                mainView.DataContext = mainViewModel;
-                VisualRoot = mainView;
+                activity.MainViewFactory = CreateMainView;
                 break;
             case ISingleViewApplicationLifetime singleViewPlatform:
-                VisualRoot = singleViewPlatform.MainView = mainView;
-                singleViewPlatform.MainView.DataContext = mainViewModel;
+                singleViewPlatform.MainView = CreateMainView();
                 break;
         }
 
@@ -98,6 +102,7 @@ public class App : Application
             throw new Exception("InitServiceProvider() has been called.");
 
         var serviceCollection = new ServiceCollection();
+        serviceCollection.AddSingleton(Dispatcher);
 
         /*
         //dialog

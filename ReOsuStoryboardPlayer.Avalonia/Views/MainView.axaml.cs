@@ -2,6 +2,7 @@
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
+using Microsoft.Extensions.DependencyInjection;
 using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Views;
@@ -10,18 +11,38 @@ public partial class MainView : UserControl
 {
     private readonly RenderActionInvoker renderInvoker;
 
-    public MainView(IRenderManager renderManager)
+    public MainView()
+    {
+        InitializeComponent();
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public MainView(IRenderManager renderManager) : this()
     {
         renderInvoker = new RenderActionInvoker(renderManager);
-        InitializeComponent();
-        renderManager.OnRequestInvaildVisual += () => InvalidateVisual();
+        AttachedToVisualTree += (_, _) =>
+        {
+            renderManager.OnRequestInvaildVisual += RequestRender;
+            if (renderManager.NeedInvokeProcessMethod)
+                RequestRender();
+        };
+        DetachedFromVisualTree += (_, _) => renderManager.OnRequestInvaildVisual -= RequestRender;
+    }
+
+    private void RequestRender()
+    {
+        if (Dispatcher.CheckAccess())
+            InvalidateVisual();
+        else
+            Dispatcher.Post(InvalidateVisual);
     }
 
     public override void Render(DrawingContext context)
     {
         base.Render(context);
 
-        context.Custom(renderInvoker);
+        if (renderInvoker != null)
+            context.Custom(renderInvoker);
     }
 
     private class RenderActionInvoker : ICustomDrawOperation
