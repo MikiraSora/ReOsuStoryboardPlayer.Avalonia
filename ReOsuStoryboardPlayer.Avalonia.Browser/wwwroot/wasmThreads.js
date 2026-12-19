@@ -7,7 +7,7 @@ export function configureWasmThreads(config, browser) {
         || typeof browser.Worker !== 'function')
         throw new Error('The threaded runtime requires cross-origin isolation, SharedArrayBuffer and Web Workers.');
 
-    // Starting Avalonia's UI thread can stall if .NET has to load workers on demand.
-    // Keep spare workers for the UI, rendering and background loading.
-    config.pthreadPoolInitialSize = Math.max(config.pthreadPoolInitialSize ?? 0, 12);
+    // Growing the pool on demand can stall during parallel parsing of large maps.
+    // Reserve workers for Avalonia, the runtime and storyboard updates up front.
+    config.pthreadPoolInitialSize = Math.max(config.pthreadPoolInitialSize ?? 0, 24);
 }

@@ -28,8 +28,8 @@ test('threaded builds reserve startup workers and respect a larger pool', () => 
     const config = runtimeConfig(true);
     config.pthreadPoolInitialSize = 7;
     configureWasmThreads(config, browser);
-    assert.equal(config.pthreadPoolInitialSize, 12);
-    config.pthreadPoolInitialSize = 24;
-    configureWasmThreads(config, browser);
     assert.equal(config.pthreadPoolInitialSize, 24);
+    config.pthreadPoolInitialSize = 32;
+    configureWasmThreads(config, browser);
+    assert.equal(config.pthreadPoolInitialSize, 32);
 });
