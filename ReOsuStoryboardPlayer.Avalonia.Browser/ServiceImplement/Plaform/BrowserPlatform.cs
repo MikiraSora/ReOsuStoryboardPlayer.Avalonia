@@ -1,14 +1,11 @@
-﻿using Injectio.Attributes;
+﻿using System.Runtime.CompilerServices;
+using Injectio.Attributes;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Services.Plaform;
 
 [RegisterSingleton<IPlatform>]
 public class BrowserPlatform : IPlatform
 {
-    // Only the threaded WASM runtime can offload loading.
-#if WASM_ENABLE_THREADS
-    public bool SupportMultiThread => true;
-#else
-    public bool SupportMultiThread => false;
-#endif
+    // Browser startup checks page isolation before Avalonia selects its dispatcher.
+    public bool SupportMultiThread => RuntimeFeature.IsMultithreadingSupported;
 }
