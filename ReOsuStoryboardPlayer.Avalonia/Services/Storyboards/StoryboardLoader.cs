@@ -131,6 +131,7 @@ public class StoryboardLoader
             }
 
             var adjustBudget = UsesTextureBudget(apiLease, grContext.Backend);
+            var trimTextures = OperatingSystem.IsWindows() && grContext.Backend is GRBackend.OpenGL or GRBackend.Vulkan;
             long textureBytes = 0;
             // Animation objects refer to a base name, but the loaded images are numbered frames.
             foreach (var sprite in resource.Textures)
@@ -140,10 +141,19 @@ public class StoryboardLoader
                     continue;
                 if (!img.IsTextureBacked)
                 {
-                    var textureImg = img.ToTextureImage(grContext);
+                    // Inspect large standalone textures before upload. Upload the same
+                    // decoded pixels so we never need to read the image back from the GPU.
+                    var raster = trimTextures && sprite != resource.Atlas && img.AlphaType == SKAlphaType.Premul &&
+                        sprite.Source.Width * sprite.Source.Height >= 128 * 1024 ? img.ToRasterImage(true) : null;
+                    // An already rasterized image can be returned unchanged.
+                    using var decoded = ReferenceEquals(raster, img) ? null : raster;
+                    using var pixels = raster?.PeekPixels();
+                    var textureImg = (raster ?? img).ToTextureImage(grContext);
                     if (textureImg == null)
                         continue;
                     sprite.Image = textureImg;
+                    if (pixels != null)
+                        sprite.TrimmedSource = SpriteCoverage.Trim(pixels, sprite.Source);
                     img.Dispose();
                 }
                 if (adjustBudget)

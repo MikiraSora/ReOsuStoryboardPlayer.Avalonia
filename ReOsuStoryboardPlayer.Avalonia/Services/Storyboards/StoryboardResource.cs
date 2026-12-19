@@ -93,6 +93,8 @@ public class StoryboardResource : IDisposable
             var rect = sprite.AtlasSource;
             sprite.WhiteAtlasTile = pixels != null && rect.Width <= MaxWhiteTileSide &&
                 rect.Height <= MaxWhiteTileSide && IsWhiteTile(pixels, rect);
+            if (pixels != null && !OperatingSystem.IsBrowser())
+                sprite.TrimmedSource = SpriteCoverage.Trim(pixels, rect);
         }
         Atlas = new SpriteResource("Sprite atlas", surface.Snapshot(), dispose);
     }

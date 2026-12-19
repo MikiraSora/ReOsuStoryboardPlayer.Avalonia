@@ -159,14 +159,16 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             ? resources.Atlas?.Image : null;
         var batchImages = batchMixedTransforms && !antialias && quality == StoryboardFilterQuality.Low;
         mesh.BeginFrame(resources, sampling);
-        string lastPath = null;
+        string lastPath = null, previousPath = null;
+        SpriteResource sprite = null, previousSprite = null;
         SKImage texture = null;
         SKImage current = null;
         SKImage meshTexture = null;
         SKImage batchImage = null;
         SKRect source = default;
-        var halfWidth = 0f;
-        var halfHeight = 0f;
+        var trimmed = false;
+        var centerLeft = 0f;
+        var centerTop = 0f;
         var additive = false;
         var count = 0;
 
@@ -178,16 +180,23 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             if (!ReferenceEquals(lastPath, obj.ImageFilePath))
             {
-                lastPath = obj.ImageFilePath;
-                var sprite = lastPath == null ? null : resources.GetSprite(lastPath);
+                // Alternating glyphs can reuse the other recent lookup within this frame.
+                var path = obj.ImageFilePath;
+                var next = ReferenceEquals(path, previousPath) ? previousSprite :
+                    path == null ? null : resources.GetSprite(path);
+                (previousPath, previousSprite) = (lastPath, sprite);
+                (lastPath, sprite) = (path, next);
                 texture = sprite?.Image;
                 if (texture != null)
                 {
                     var packed = atlas != null && !sprite.AtlasSource.IsEmpty;
-                    source = packed ? sprite.AtlasSource : sprite.Source;
+                    var original = packed ? sprite.AtlasSource : sprite.Source;
+                    trimmed = batchImages && !sprite.TrimmedSource.IsEmpty && (atlas != null || sprite.AtlasSource.IsEmpty);
+                    source = trimmed ? sprite.TrimmedSource : original;
                     current = packed ? atlas : texture;
-                    halfWidth = -0.5f * source.Width;
-                    halfHeight = -0.5f * source.Height;
+                    // Trimming changes the quad, never the storyboard's pivot.
+                    centerLeft = source.Left - original.MidX;
+                    centerTop = source.Top - original.MidY;
                 }
             }
             if (texture == null)
@@ -201,8 +210,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 !obj.IsHorizonFlip && !obj.IsVerticalFlip &&
                 obj.OriginOffset.X.IsZero && obj.OriginOffset.Y.IsZero)
             {
-                var left = obj.Position.X + halfWidth * scale;
-                var top = obj.Position.Y + halfHeight * scale;
+                var left = obj.Position.X + centerLeft * scale;
+                var top = obj.Position.Y + centerTop * scale;
                 if (left >= clip.Right || top >= clip.Bottom ||
                     left + source.Width * scale <= clip.Left || top + source.Height * scale <= clip.Top)
                     continue;
@@ -220,13 +229,13 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             var sx = obj.IsHorizonFlip ? -obj.Scale.X : obj.Scale.X;
             var sy = obj.IsVerticalFlip ? -obj.Scale.Y : obj.Scale.Y;
-            var ox = obj.OriginOffset.X.IsZero ? halfWidth : source.Width * ((sx < 0 ? obj.OriginOffset.X : -obj.OriginOffset.X) - 0.5f);
-            var oy = obj.OriginOffset.Y.IsZero ? halfHeight : source.Height * ((sy < 0 ? -obj.OriginOffset.Y : obj.OriginOffset.Y) - 0.5f);
+            var ox = obj.OriginOffset.X.IsZero ? centerLeft : centerLeft + sprite.Source.Width * (sx < 0 ? obj.OriginOffset.X : -obj.OriginOffset.X);
+            var oy = obj.OriginOffset.Y.IsZero ? centerTop : centerTop + sprite.Source.Height * (sy < 0 ? -obj.OriginOffset.Y : obj.OriginOffset.Y);
             var (rotationSin, rotationCos) = antialias || obj.Rotate == 0 ? (0f, 1f) : MathF.SinCos(obj.Rotate);
             if (!antialias && (obj.Rotate != 0 || (sx != sy && current != atlas)) &&
                 !clip.Contains(obj.Position.X, obj.Position.Y) &&
                 IsOutside(clip, obj.Position.X, obj.Position.Y, rotationSin, rotationCos,
-                    ox * sx, oy * sy, halfWidth * sx, halfHeight * sy))
+                    ox * sx, oy * sy, -0.5f * source.Width * sx, -0.5f * source.Height * sy))
                 continue;
             var color = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
 
@@ -287,7 +296,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 }
                 ImageCalls++;
                 SpritesDrawn++;
-                DrawImage(canvas, texture, obj, sampling, color, ox, oy, sx, sy);
+                DrawImage(canvas, texture, obj, sampling, color, ox, oy, sx, sy, trimmed ? source : default);
                 continue;
             }
 
@@ -474,7 +483,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     }
 
     private void DrawImage(SKCanvas canvas, SKImage image, in StoryboardSprite obj, SKSamplingOptions sampling,
-        SKColor color, float ox, float oy, float sx, float sy)
+        SKColor color, float ox, float oy, float sx, float sy, SKRect subset)
     {
         var paint = ImagePaint(color, obj.IsAdditive);
         canvas.Save();
@@ -484,7 +493,10 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             if (obj.Rotate != 0)
                 canvas.RotateRadians(obj.Rotate);
             canvas.Scale(sx, sy);
-            canvas.DrawImage(image, ox, oy, sampling, paint);
+            if (subset.IsEmpty)
+                canvas.DrawImage(image, ox, oy, sampling, paint);
+            else
+                canvas.DrawImage(image, subset, SKRect.Create(ox, oy, subset.Width, subset.Height), sampling, paint);
         }
         finally
         {

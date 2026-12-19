@@ -19,6 +19,18 @@ public class StoryboardSpriteRendererTests
         return new SpriteResource(path, surface.Snapshot(), s => s.Image.Dispose());
     }
 
+    private static SpriteResource PaddedTile()
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(16, 12));
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var paint = new SKPaint { Color = SKColors.White };
+        surface.Canvas.DrawRect(3, 2, 4, 4, paint);
+        var tile = new SpriteResource("tile", surface.Snapshot(), s => s.Image.Dispose());
+        using var pixels = surface.PeekPixels();
+        tile.TrimmedSource = SpriteCoverage.Trim(pixels, tile.Source);
+        return tile;
+    }
+
     private static StoryboardObject Sprite(string path, float x, SKColor tint, bool additive = false) => new()
     {
         ImageFilePath = path,
@@ -599,15 +611,133 @@ public class StoryboardSpriteRendererTests
         Assert.Equal(SKColors.Lime, bitmap.GetPixel(11, 2));
     }
 
+    [Theory]
+    [InlineData(SKColorType.Bgra8888)]
+    [InlineData(SKColorType.Rgba8888)]
+    public void TransparentMarginsKeepOneTexelAndRespectAllFourEdges(SKColorType type)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(24, 16, type, SKAlphaType.Premul));
+        using var paint = new SKPaint { Color = new SKColor(0, 0, 0, 1) };
+        var source = SKRect.Create(4, 2, 16, 12);
+        SKRect Trim()
+        {
+            using var pixels = surface.PeekPixels();
+            return SpriteCoverage.Trim(pixels, source);
+        }
+
+        surface.Canvas.Clear(SKColors.Red);
+        surface.Canvas.ClipRect(source);
+        surface.Canvas.Clear(SKColors.Transparent);
+        Assert.True(Trim().IsEmpty);
+        foreach (var (x, y) in new[] { (4, 6), (19, 6), (9, 2), (9, 13) })
+        {
+            surface.Canvas.Clear(SKColors.Transparent);
+            surface.Canvas.DrawRect(7, 4, 4, 4, paint);
+            Assert.Equal(new SKRect(6, 3, 12, 9), Trim());
+            surface.Canvas.DrawRect(x, y, 1, 1, paint);
+            Assert.True(Trim().IsEmpty);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TrimmingPreservesTheOriginalPivotAndSampling(bool packed)
+    {
+        var tile = PaddedTile();
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["tile"] = tile,
+            ["neighbor"] = Solid("neighbor", SKColors.Purple)
+        });
+        if (packed)
+            resources.PackFrames([], s => s.Image.Dispose());
+        var trimmed = tile.TrimmedSource;
+        var expected = new SKRect(2, 1, 8, 7);
+        if (packed)
+            expected.Offset(tile.AtlasSource.Left, tile.AtlasSource.Top);
+        Assert.Equal(expected, trimmed);
+
+        var first = Sprite("tile", 8, SKColors.Red);
+        first.Postion = new Vector(8, 8);
+        var second = Sprite("tile", 20, SKColors.Blue);
+        second.Postion = new Vector(20, 8);
+        var flipped = Sprite("tile", 36, SKColors.Lime);
+        flipped.Postion = new Vector(36, 12);
+        flipped.IsHorizonFlip = true;
+        flipped.Scale = new Vector(2, 3);
+        var rotated = Sprite("tile", 12, SKColors.White);
+        rotated.Postion = new Vector(12, 28);
+        rotated.OriginOffset = new HalfVector(0.5f, -0.5f);
+        rotated.IsVerticalFlip = true;
+        rotated.Rotate = System.MathF.PI / 2;
+        rotated.Scale = new Vector(2, 3);
+        var isolated = Sprite("tile", 32, SKColors.Yellow, true);
+        isolated.Postion = new Vector(32, 48);
+        isolated.Scale = new Vector(3, 2);
+        var neighbor = Sprite("neighbor", 52, SKColors.White);
+        var objects = Evaluate([first, second, neighbor, flipped, rotated, isolated]);
+        using var bitmap = new SKBitmap(64, 64);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer(true, GRBackend.Vulkan, isWindows: true);
+
+        SKColor[] Draw(SKRect subset)
+        {
+            tile.TrimmedSource = subset;
+            canvas.Clear(SKColors.Black);
+            renderer.Draw(canvas, objects, resources, StoryboardFilterQuality.Low, false, SKRect.Create(64, 64));
+            Assert.Equal(6, renderer.SpritesDrawn);
+            Assert.Equal(packed ? 0 : 1, renderer.ImageCalls);
+            return bitmap.Pixels;
+        }
+
+        var original = Draw(default);
+        foreach (var color in new[] { SKColors.Red, SKColors.Blue, SKColors.Purple, SKColors.Lime, SKColors.White, SKColors.Yellow })
+            Assert.Contains(color, original);
+        var actual = Draw(trimmed);
+        // Linear interpolation on the rotated quad can round a half step either way.
+        for (var i = 0; i < actual.Length; i++)
+        {
+            Assert.InRange(actual[i].Red - original[i].Red, -1, 1);
+            Assert.InRange(actual[i].Green - original[i].Green, -1, 1);
+            Assert.InRange(actual[i].Blue - original[i].Blue, -1, 1);
+            Assert.Equal(original[i].Alpha, actual[i].Alpha);
+        }
+    }
+
+    [Theory]
+    [InlineData(GRBackend.Vulkan, false, StoryboardFilterQuality.Low, false, 0)]
+    [InlineData(GRBackend.OpenGL, true, StoryboardFilterQuality.Low, false, 0)]
+    [InlineData(GRBackend.OpenGL, false, StoryboardFilterQuality.Low, false, 2)]
+    [InlineData(null, true, StoryboardFilterQuality.Low, false, 2)]
+    [InlineData(GRBackend.Vulkan, true, StoryboardFilterQuality.Low, true, 2)]
+    [InlineData(GRBackend.Vulkan, true, StoryboardFilterQuality.None, false, 2)]
+    [InlineData(GRBackend.Vulkan, true, StoryboardFilterQuality.Medium, false, 2)]
+    [InlineData(GRBackend.Vulkan, true, StoryboardFilterQuality.High, false, 2)]
+    public void OnlyLinearGpuBatchesCullTransparentMargins(GRBackend? backend, bool windows,
+        StoryboardFilterQuality quality, bool antialias, int drawn)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource> { ["tile"] = PaddedTile() });
+        using var renderer = new StoryboardSpriteRenderer(true, backend, windows, isBrowser: backend == GRBackend.OpenGL && !windows);
+        using var canvas = new SKNoDrawCanvas(16, 12);
+        var obj = Sprite("tile", -1, SKColors.White);
+        renderer.Draw(canvas, Evaluate([obj, obj]), resources, quality, antialias, SKRect.Create(16, 12));
+        Assert.Equal(drawn, renderer.SpritesDrawn);
+    }
+
     [Fact]
     public void ReplacingATextureUpdatesItsSourceBounds()
     {
         using var resource = Solid("test", SKColors.White);
         using var previous = resource.Image;
         Assert.Equal(SKRect.Create(2, 2), resource.Source);
+        resource.TrimmedSource = SKRect.Create(1, 1);
         using var surface = SKSurface.Create(new SKImageInfo(6, 4));
         resource.Image = surface.Snapshot();
         Assert.Equal(SKRect.Create(6, 4), resource.Source);
+        Assert.True(resource.TrimmedSource.IsEmpty);
     }
 
     [Theory]

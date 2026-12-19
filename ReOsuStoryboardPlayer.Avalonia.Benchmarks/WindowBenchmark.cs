@@ -66,8 +66,14 @@ internal static class WindowBenchmark
     {
         var folder = await app.TopLevel.StorageProvider.TryGetFolderFromPathAsync(Path.GetFullPath(path));
         var dir = await AvaloniaStorageProviderFileSystemBuilder.LoadFromAvaloniaStorageFolder(folder);
+        var renderManager = app.RootServiceProvider.GetRequiredService<IRenderManager>();
+        var loadStart = Stopwatch.GetTimestamp();
         using var sb = await app.RootServiceProvider.GetRequiredService<StoryboardLoader>().LoadStoryboard(dir)
             ?? throw new InvalidOperationException("No storyboard loaded.");
+        // MainView processes the queued texture uploads. Wait for it before replacing
+        // the view so the entire warmup and measurement use the loaded textures.
+        await renderManager.InvokeInRenderAsync(_ => { }).WaitAsync(TimeSpan.FromSeconds(30));
+        var loadMs = Stopwatch.GetElapsedTime(loadStart).TotalMilliseconds;
         using var clock = new PlaybackClock(position);
         var player = new StoryboardPlayer
         {
@@ -90,14 +96,14 @@ internal static class WindowBenchmark
                 throw new InvalidOperationException("No playback samples.");
             var overlay = player.FindControl<TextBlock>("PerformanceText")?.Text?.Replace('\n', ' ');
             Console.WriteLine($"Window={Path.GetFileName(path)} Position={position} Samples={samples} " +
-                              $"Fps={samples / elapsed.TotalSeconds:F1} FrameUs={elapsed.TotalMicroseconds / samples:F1} {overlay}");
+                              $"Fps={samples / elapsed.TotalSeconds:F1} FrameUs={elapsed.TotalMicroseconds / samples:F1} " +
+                              $"LoadMs={loadMs:F1} {overlay}");
         }
         finally
         {
             window.Content = home;
             // Let the compositor process the detach before releasing textures.
-            await app.RootServiceProvider.GetRequiredService<IRenderManager>().InvokeInRenderAsync(_ => { })
-                .WaitAsync(TimeSpan.FromSeconds(5));
+            await renderManager.InvokeInRenderAsync(_ => { }).WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 

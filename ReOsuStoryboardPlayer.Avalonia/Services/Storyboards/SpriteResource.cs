@@ -15,6 +15,7 @@ public class SpriteResource(string name, SKImage image, Action<SpriteResource> d
             field = value;
             Source = Bounds(value);
             WhiteAtlasTile = false;
+            TrimmedSource = default;
         }
     } = image;
 
@@ -24,6 +25,9 @@ public class SpriteResource(string name, SKImage image, Action<SpriteResource> d
 
     internal bool WhiteAtlasTile { get; set; }
     internal SKRect AtlasSource { get; set; }
+    // Coordinates in the atlas for packed sprites, otherwise in the image.
+    // Empty means to draw the original rectangle.
+    internal SKRect TrimmedSource { get; set; }
 
     public void Dispose()
     {
