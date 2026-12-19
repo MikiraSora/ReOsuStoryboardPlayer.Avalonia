@@ -2,6 +2,7 @@
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
+using ReOsuStoryboardPlayer.Core.Base;
 using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
@@ -39,7 +40,8 @@ public class StoryboardResource : IDisposable
 
     // Keep animation frames together, then fill the page with small sprites (e.g. glyphs).
     // One page, at most 16 MiB. Retain originals for mipmaps, cubic filtering and DrawImage.
-    internal void PackFrames(HashSet<SpriteResource> frames, Action<SpriteResource> dispose)
+    internal void PackFrames(HashSet<SpriteResource> frames, Action<SpriteResource> dispose,
+        IReadOnlyList<StoryboardObject> objects = null)
     {
         const int side = 2048;
         const int maxSpriteSize = 256;
@@ -68,7 +70,10 @@ public class StoryboardResource : IDisposable
             x += w + 2;
             height = Math.Max(height, y + h + 2);
         }
-        using var surface = packed.Count < 2 ? null : SKSurface.Create(new SKImageInfo(y == 0 ? x : side, height));
+        var width = y == 0 ? x : side;
+        if (objects != null)
+            SpriteAtlas.PackFrequentTextures(this, objects, packed, side, ref width, ref height);
+        using var surface = packed.Count < 2 ? null : SKSurface.Create(new SKImageInfo(width, height));
         if (surface == null)
         {
             foreach (var sprite in packed)

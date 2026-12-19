@@ -85,6 +85,8 @@ internal static class WindowBenchmark
         try
         {
             await Task.Delay(1200);
+            using var process = Process.GetCurrentProcess();
+            var cpu = process.TotalProcessorTime;
             var initial = clock.Samples;
             var start = Stopwatch.GetTimestamp();
             if (live)
@@ -92,12 +94,13 @@ internal static class WindowBenchmark
             await Task.Delay(2400);
             var elapsed = Stopwatch.GetElapsedTime(start);
             var samples = clock.Samples - initial;
+            cpu = process.TotalProcessorTime - cpu;
             if (samples == 0)
                 throw new InvalidOperationException("No playback samples.");
             var overlay = player.FindControl<TextBlock>("PerformanceText")?.Text?.Replace('\n', ' ');
             Console.WriteLine($"Window={Path.GetFileName(path)} Position={position} Samples={samples} " +
                               $"Fps={samples / elapsed.TotalSeconds:F1} FrameUs={elapsed.TotalMicroseconds / samples:F1} " +
-                              $"LoadMs={loadMs:F1} {overlay}");
+                              $"CpuUs={cpu.TotalMicroseconds / samples:F1} LoadMs={loadMs:F1} {overlay}");
         }
         finally
         {

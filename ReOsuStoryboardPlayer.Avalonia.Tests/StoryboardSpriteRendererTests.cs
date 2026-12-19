@@ -43,6 +43,51 @@ public class StoryboardSpriteRendererTests
     private static StoryboardSprite[] Evaluate(List<StoryboardObject> sprites)
         => sprites.ConvertAll(static sprite => new StoryboardSprite(sprite)).ToArray();
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RepeatedAnglesKeepIndividualTransformsAndSkipZeroScales(bool counted)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["bar"] = Solid("bar", SKColors.White, 6),
+            ["other"] = Solid("other", SKColors.Purple)
+        });
+        resources.PackFrames([], s => s.Image.Dispose());
+        var a = Sprite("bar", 6, SKColors.Red);
+        var b = Sprite("bar", 16, SKColors.Blue);
+        var c = Sprite("bar", 26, SKColors.Lime);
+        var zeroX = Sprite("other", 16, SKColors.White, true);
+        var zeroY = Sprite("bar", 26, SKColors.White, true);
+        zeroX.Scale = new Vector(0, 1);
+        zeroY.Scale = new Vector(1, 0);
+        a.Rotate = b.Rotate = System.MathF.PI / 2;
+        b.Scale = new Vector(2, 2);
+        using var renderer = new StoryboardSpriteRenderer(counted, GRBackend.Vulkan);
+        using var bitmap = new SKBitmap(32, 12);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Translate(0, 4);
+        void Draw()
+        {
+            canvas.Clear(SKColors.Black);
+            renderer.Draw(canvas, Evaluate([a, zeroX, b, c, zeroY]), resources,
+                StoryboardFilterQuality.Low, false, new SKRect(0, -4, 32, 8));
+            Assert.Equal(3, renderer.SpritesDrawn);
+            Assert.Equal(1, renderer.AtlasCalls);
+        }
+        Draw();
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(6, 4));
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(16, 1));
+        Assert.Equal(SKColors.Lime, bitmap.GetPixel(24, 6));
+        a.Rotate = b.Rotate = 0;
+        c.Rotate = -System.MathF.PI / 2;
+        Draw();
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(6, 4));
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(16, 1));
+        Assert.Equal(SKColors.Lime, bitmap.GetPixel(26, 4));
+    }
+
     [Fact]
     public void BatchesPreserveOrderTintBlendAndFallbackTransforms()
     {

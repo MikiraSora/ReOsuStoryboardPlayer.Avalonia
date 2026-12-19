@@ -29,6 +29,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
     private bool atlasAdditive;
     private byte imageAlpha = byte.MaxValue;
     private bool antialiasImages;
+    private float lastAngle;
+    private (float Sin, float Cos) lastRotation = (0, 1);
 
     private struct Tint
     {
@@ -171,11 +173,15 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         var centerTop = 0f;
         var additive = false;
         var count = 0;
+        var sources = batch.Sources;
+        var transforms = batch.Transforms;
+        var colors = batch.Colors;
 
         for (var i = 0; i < objects.Length; i++)
         {
             ref readonly var obj = ref objects[i];
-            if (obj.Color.W == 0 || obj.Scale.X == 0 || obj.Scale.Y == 0)
+            // Cull uniformly collapsed sprites before looking up their texture.
+            if (obj.Color.W == 0 || obj.Scale.X == 0)
                 continue;
 
             if (!ReferenceEquals(lastPath, obj.ImageFilePath))
@@ -206,7 +212,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             // batch directly, without converting half-precision anchor offsets.
             var scale = obj.Scale.X;
             if (current == batchImage && additive == obj.IsAdditive && mesh.Count == 0 &&
-                scale > 0 && scale == obj.Scale.Y && obj.Rotate == 0 &&
+                scale == obj.Scale.Y && scale > 0 && obj.Rotate == 0 &&
                 !obj.IsHorizonFlip && !obj.IsVerticalFlip &&
                 obj.OriginOffset.X.IsZero && obj.OriginOffset.Y.IsZero)
             {
@@ -216,9 +222,9 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                     left + source.Width * scale <= clip.Left || top + source.Height * scale <= clip.Top)
                     continue;
 
-                batch.Sources[count] = source;
-                batch.Transforms[count] = new SKRotationScaleMatrix(scale, 0, left, top);
-                batch.Colors[count] = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
+                sources[count] = source;
+                transforms[count] = new SKRotationScaleMatrix(scale, 0, left, top);
+                colors[count] = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
                 if (++count == capacity)
                 {
                     Flush(canvas, batchImage, sampling, additive, count);
@@ -227,11 +233,14 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 continue;
             }
 
+            // Uniform particles already passed both scale checks above.
+            if (obj.Scale.Y == 0)
+                continue;
             var sx = obj.IsHorizonFlip ? -obj.Scale.X : obj.Scale.X;
             var sy = obj.IsVerticalFlip ? -obj.Scale.Y : obj.Scale.Y;
             var ox = obj.OriginOffset.X.IsZero ? centerLeft : centerLeft + sprite.Source.Width * (sx < 0 ? obj.OriginOffset.X : -obj.OriginOffset.X);
             var oy = obj.OriginOffset.Y.IsZero ? centerTop : centerTop + sprite.Source.Height * (sy < 0 ? -obj.OriginOffset.Y : obj.OriginOffset.Y);
-            var (rotationSin, rotationCos) = antialias || obj.Rotate == 0 ? (0f, 1f) : MathF.SinCos(obj.Rotate);
+            var (rotationSin, rotationCos) = antialias || obj.Rotate == 0 ? (0f, 1f) : Rotation(obj.Rotate);
             if (!antialias && (obj.Rotate != 0 || (sx != sy && current != atlas)) &&
                 !clip.Contains(obj.Position.X, obj.Position.Y) &&
                 IsOutside(clip, obj.Position.X, obj.Position.Y, rotationSin, rotationCos,
@@ -332,9 +341,9 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 y += sin * ox + cos * oy;
             }
 
-            batch.Sources[count] = source;
-            batch.Transforms[count] = new SKRotationScaleMatrix(cos, sin, x, y);
-            batch.Colors[count] = color;
+            sources[count] = source;
+            transforms[count] = new SKRotationScaleMatrix(cos, sin, x, y);
+            colors[count] = color;
             if (++count == capacity)
             {
                 Flush(canvas, batchImage, sampling, additive, count);
@@ -346,6 +355,17 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             Flush(canvas, batchImage, sampling, additive, count);
         if (mesh.Count > 0)
             FlushMesh(canvas, batchImage, additive);
+    }
+
+    // Particles can share the same angle while moving and fading independently.
+    private (float Sin, float Cos) Rotation(float radians)
+    {
+        if (radians != lastAngle)
+        {
+            lastRotation = MathF.SinCos(radians);
+            lastAngle = radians;
+        }
+        return lastRotation;
     }
 
     private static bool CanBatchTogether(in StoryboardSprite obj, in StoryboardSprite next) =>

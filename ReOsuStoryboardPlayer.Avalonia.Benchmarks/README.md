@@ -12,6 +12,8 @@ Each directory and millisecond position selects one fixed scene. The benchmark o
 
 Use `--window-live` in place of `--window` to advance the clock at normal playback speed from each selected position after warmup. This exercises changing sprite runs and batch boundaries without decoding audio. Compare the reported `Fps` across several runs with the same starting positions. It measures frame generation, which can exceed the display refresh rate.
 
+`CpuUs` divides the process CPU time consumed during the measurement by the number of new storyboard frames. It includes all threads in the process, including any background update worker. `FrameUs` divides elapsed time by the same count. When multiple threads run at once, `CpuUs` can exceed `FrameUs`. Compare medians across alternating runs on the same GPU and backend.
+
 ## Full GPU replay
 
 Each sample advances the storyboard clock by 1/60 second.

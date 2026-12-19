@@ -9,6 +9,7 @@ using Avalonia.Platform;
 using Avalonia.Skia;
 using Injectio.Attributes;
 using Microsoft.Extensions.Logging;
+using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Parameters;
 using ReOsuStoryboardPlayer.Avalonia.Services.Persistences;
 using ReOsuStoryboardPlayer.Avalonia.Services.Plaform;
@@ -110,7 +111,11 @@ public class StoryboardLoader
         var objectList = StoryboardParser.CombineLayers(osuObjects, osbObjects);
         logger.LogInformationEx($"Loaded {objectList.Count} storyboard objects.");
 
-        var resource = await BuildStoryboardResource(fsRoot, objectList, string.Empty);
+        // Moving texels can change nearest-neighbour selection. Other filters
+        // and antialiased draws use the original images instead of the atlas.
+        var expandAtlas = OperatingSystem.IsWindows() &&
+            playerSettings is { FilterQuality: StoryboardFilterQuality.Low, AntiAliasing: false };
+        var resource = await BuildStoryboardResource(fsRoot, objectList, string.Empty, expandAtlas);
 
         logger.LogInformationEx("rebuild skImage as gpu texture resources at render context...");
         renderManager.InvokeInRender(drawingContext =>
@@ -248,7 +253,7 @@ public class StoryboardLoader
     }
 
     private async ValueTask<StoryboardResource> BuildStoryboardResource(ISimpleDirectory fsRoot,
-        IEnumerable<StoryboardObject> storyboardObjectList, string folder_path)
+        IReadOnlyList<StoryboardObject> storyboardObjectList, string folder_path, bool expandAtlas)
     {
         Dictionary<string, SpriteResource> CacheDrawSpriteInstanceMap = new();
         var frames = new HashSet<SpriteResource>();
@@ -291,19 +296,19 @@ public class StoryboardLoader
             }
 
         resource.PinSpriteInstanceGroups(CacheDrawSpriteInstanceMap);
-        resource.PackFrames(frames, OnDisposeSpriteResource);
+        resource.PackFrames(frames, OnDisposeSpriteResource, expandAtlas ? storyboardObjectList : null);
 
         return resource;
 
-        async Task<SpriteResource> _get(string image_name)
+        async ValueTask<SpriteResource> _get(string image_name)
         {
+            if (CacheDrawSpriteInstanceMap.TryGetValue(image_name, out var group))
+                return group;
+
             var fix_image = image_name;
             //for Flex
             if (string.IsNullOrWhiteSpace(Path.GetExtension(fix_image)))
                 fix_image += ".png";
-
-            if (CacheDrawSpriteInstanceMap.TryGetValue(image_name, out var group))
-                return group;
 
             //load
             var file_path = Path.Combine(folder_path, fix_image);

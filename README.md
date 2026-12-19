@@ -52,6 +52,10 @@ On Vulkan and both Windows OpenGL backends (WGL and ANGLE), adjacent sprites in 
 
 With **Low** filtering and antialiasing off, these backends also batch consecutive sprites that use the same standalone texture and blend mode when they need a reflection or different horizontal and vertical scales. This keeps the atlas size unchanged. Compared with drawing each image separately, color rounding can differ slightly.
 
+On Windows, if **Low** filtering is selected and antialiasing is off at load time, the loader also looks for textures that frequently alternate in layer order while both sprites are active. It tries to pack them alongside existing animation frames and small sprites. Textures that may rotate need a transparent margin to qualify. Sharing the atlas reduces CPU draw submissions and preserves layer order. Filtering and tint rounding can change slightly.
+
+The page stays within 2048 × 2048 pixels. If the new layout would displace an existing sprite or add more than 1 MiB to the estimated RGBA uploads, the loader keeps the original layout. Switching filters during playback keeps the current layout until the next load.
+
 With the same settings, the player skips transparent margins on atlas sprites and, on Windows, large standalone textures. All four edges must be fully transparent. The player keeps a one-pixel border for linear filtering and uses the original sprite dimensions for positioning, rotation and flips. This reduces GPU work without changing texture resolution or layer order.
 
 Windows starts with a 64 MiB Skia GPU cache budget. After uploading each map on Vulkan or WGL, the player sets the budget to the estimated size of its textures plus 64 MiB for temporary resources, capped at 512 MiB. This is a cache target. Textures still in use can exceed it.
@@ -64,7 +68,7 @@ For playback through the window compositor and GPU presentation path, pass a dir
 dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- --window "D:\Songs\My beatmap" 30000 "D:\Songs\My beatmap" 176366
 ```
 
-`--window` holds the clock fixed. `--window-live` advances it at playback speed during the measurement. Both render a 1904 × 984 window outside the desktop with the performance overlay enabled. `LoadMs` measures storyboard loading through texture upload submission on the render thread. Each sample then warms up for 1.2 seconds before counting storyboard frames over 2.4 seconds. Check the reported API, GPU and actual pixel size. The result measures uncapped playback throughput and can exceed the visible display rate.
+`--window` holds the clock fixed. `--window-live` advances it at playback speed during the measurement. Both render a 1904 × 984 window outside the desktop with the performance overlay enabled. `LoadMs` measures storyboard loading through texture upload submission on the render thread. Each sample then warms up for 1.2 seconds before counting storyboard frames over 2.4 seconds. `CpuUs` reports the process CPU time per generated frame in microseconds. Several threads can run in parallel, so it can exceed the elapsed time per frame (`FrameUs`). Check the reported API, GPU and actual pixel size. The result measures uncapped playback throughput and can exceed the visible display rate.
 
 For an offscreen render of the entire storyboard, specify the CSV output file.
 
