@@ -1,5 +1,8 @@
 ﻿using System;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
 using Microsoft.Extensions.Logging;
@@ -12,6 +15,8 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
 {
     private readonly string id;
     private readonly ILogger<BrowserAudioPlayer> logger;
+    private readonly DispatcherTimer clockTimer;
+    private double sampledTime;
 
     [ObservableProperty]
     private TimeSpan duration;
@@ -31,6 +36,13 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
         id = Guid.NewGuid().ToString("N");
         logger.LogInformationEx($"BrowserAudioPlayer() id:{id}");
         WebAudioInterop.CreatePlayer(id);
+        if (RuntimeFeature.IsMultithreadingSupported)
+        {
+            // The compositor runs in a worker without the page's WebAudioInterop.
+            // Keep sampling on the UI dispatcher even when the transport is hidden.
+            clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1d / 60) };
+            clockTimer.Tick += (_, _) => SampleClock();
+        }
         WeakReferenceMessenger.Default.Register<WebAudioInterop.BrowserAudioPlayerPlaybackEndEvent>(this,
             OnBrowserAudioPlayerPlaybackEnd);
     }
@@ -45,7 +57,21 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
         }
     }
 
-    public TimeSpan CurrentTime => TimeSpan.FromSeconds(GetCurrentPlayTime()) - LeadIn;
+    public TimeSpan CurrentTime => TimeSpan.FromSeconds(clockTimer == null
+        ? WebAudioInterop.GetCurrentTime(id)
+        : Volatile.Read(ref sampledTime)) - LeadIn;
+
+    private void SampleClock() => Volatile.Write(ref sampledTime, WebAudioInterop.GetCurrentTime(id));
+
+    private void SetPlaybackState(bool playing)
+    {
+        if (clockTimer != null)
+        {
+            clockTimer.IsEnabled = playing;
+            SampleClock();
+        }
+        IsPlaying = playing;
+    }
 
     public void Play()
     {
@@ -53,8 +79,8 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
             return;
         if (IsPlaying)
             return;
-        IsPlaying = true;
         WebAudioInterop.Play(id);
+        SetPlaybackState(true);
         logger.LogInformationEx($"called by id:{id}");
     }
 
@@ -64,8 +90,8 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
             return;
         if (!IsPlaying)
             return;
-        IsPlaying = false;
         WebAudioInterop.Pause(id);
+        SetPlaybackState(false);
         logger.LogInformationEx($"called by id:{id}");
     }
 
@@ -73,8 +99,8 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
     {
         if (!IsAvaliable)
             return;
-        IsPlaying = false;
         WebAudioInterop.Stop(id);
+        SetPlaybackState(false);
         logger.LogInformationEx($"called by id:{id}");
     }
 
@@ -85,11 +111,12 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
         var actualSeekTime = timeSpan;
         logger.LogInformationEx($"called by id:{id}, actualSeekTime:{actualSeekTime}, pause:{pause}");
         WebAudioInterop.JumpToTime(id, actualSeekTime.TotalSeconds, pause);
-        IsPlaying = !pause;
+        SetPlaybackState(!pause);
     }
 
     public void Dispose()
     {
+        clockTimer?.Stop();
         WebAudioInterop.Dispose(id);
         logger.LogInformationEx($"called by id:{id}");
     }
@@ -116,11 +143,6 @@ public partial class BrowserAudioPlayer : ObservableObject, IAudioPlayer
         logger.LogInformationEx($"called by id:{id}");
 
         IsAvaliable = true;
-    }
-
-    private double GetCurrentPlayTime()
-    {
-        return WebAudioInterop.GetCurrentTime(id);
     }
 
     private double GetDuration()

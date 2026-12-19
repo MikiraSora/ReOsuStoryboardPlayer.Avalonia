@@ -33,13 +33,10 @@
         <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
     </PropertyGroup>
 
-    <!--
-    <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
-        <WasmEnableThreads>true</WasmEnableThreads>
-    </PropertyGroup>
-    -->
     <PropertyGroup Condition="'$(WasmEnableThreads)' == 'true'">
         <DefineConstants>$(DefineConstants);WASM_ENABLE_THREADS</DefineConstants>
+        <!-- The SDK stages different JS and WASM runtime packs under the same target framework. -->
+        <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)\threads\</IntermediateOutputPath>
     </PropertyGroup>
     
     <ItemGroup>

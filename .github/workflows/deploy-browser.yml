@@ -50,7 +50,7 @@ jobs:
 
     - name: Build Browser project
       run: |
-        dotnet publish ReOsuStoryboardPlayer.Avalonia.Browser/ReOsuStoryboardPlayer.Avalonia.Browser.csproj -c Release -o ./publish
+        dotnet publish ReOsuStoryboardPlayer.Avalonia.Browser/ReOsuStoryboardPlayer.Avalonia.Browser.csproj -c Release -p:WasmEnableThreads=false -o ./publish
           
     - name: Build Android (arm64)
       run: |

@@ -3,11 +3,12 @@ using System.Threading.Tasks;
 using Injectio.Attributes;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Persistences;
+using ReOsuStoryboardPlayer.Avalonia.Services.Plaform;
 
 namespace ReOsuStoryboardPlayer.Avalonia.Browser.ServiceImplement.Persistences;
 
 [RegisterSingleton<IPersistence>]
-public sealed class BrowserPersistence : IPersistence
+public sealed class BrowserPersistence(IPlatform platform) : IPersistence
 {
     private const string Key = "__browserPersistence";
     private Task<StoryboardPlayerSetting> settings;
@@ -32,11 +33,10 @@ public sealed class BrowserPersistence : IPersistence
             unreadableJson = json;
             LoadError = $"Could not read browser settings. Using defaults. {e.Message}";
         }
-#if !WASM_ENABLE_THREADS
         // Deserialization can change the global Core setting even if a later field fails.
-        // A single-threaded runtime cannot schedule Core's parallel update loop.
-        Setting.UpdateThreadCount = 1;
-#endif
+        if (!platform.SupportMultiThread)
+            Setting.UpdateThreadCount = 1;
+
         return result ?? new();
     }
 

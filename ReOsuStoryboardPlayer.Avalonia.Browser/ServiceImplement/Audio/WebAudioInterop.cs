@@ -1,5 +1,6 @@
 ﻿using System.Runtime.InteropServices.JavaScript;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using ReOsuStoryboardPlayer.Avalonia.Browser.Utils;
 
@@ -40,11 +41,14 @@ public partial class WebAudioInterop
     public static partial void Dispose([JSMarshalAs<JSType.String>] string id);
 
     [JSExport]
-    public static void OnPlaybackEnded([JSMarshalAs<JSType.String>] string id)
+    public static async Task OnPlaybackEnded([JSMarshalAs<JSType.String>] string id)
     {
-        JsConsoleLog.Log($"Send BrowserAudioPlayerPlaybackEndEvent:{id}");
-        WeakReferenceMessenger.Default.Send(
-            new BrowserAudioPlayerPlaybackEndEvent(id));
+        // The browser cannot synchronously enter a threaded .NET runtime from onended.
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            JsConsoleLog.Log($"Send BrowserAudioPlayerPlaybackEndEvent:{id}");
+            WeakReferenceMessenger.Default.Send(new BrowserAudioPlayerPlaybackEndEvent(id));
+        });
     }
 
     [JSImport("globalThis.WebAudioInterop.setVolume")]

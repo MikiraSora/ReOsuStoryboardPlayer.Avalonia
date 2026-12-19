@@ -30,6 +30,17 @@ Use **FPS** on the playback toolbar to toggle the performance overlay. To keep i
 
 During unlimited Windows playback on machines with at least four logical processors, the player can update the next snapshot while drawing the previous one. This starts at 4096 active objects when frames are at most 2 ms apart. Playback discards a snapshot if the audio clock has moved backward or advanced more than 2 ms, or if playback paused. With overlapping work, **Update** and **Draw** can add up to more than the average frame interval.
 
+### Browser threads
+
+The default build and the GitHub Pages deployment use a single thread. For a separate threaded deployment, publish with `-p:WasmEnableThreads=true` to a different output directory. Serve it over HTTPS (or localhost) and allow same-origin Web Workers. A typical deployment sends these HTTP response headers.
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+Check `window.crossOriginIsolated` in the browser. The player enables parallel work only when the loaded .NET runtime has shared WASM memory and the page supports isolation and workers. Without shared memory the threaded runtime can fail before the player starts. Hosts that need to support both environments must select the appropriate build before loading `dotnet.js`.
+
 ### Player settings
 
 Windows saves player settings, including playback volume and mute, in `setting.json` beside the executable. The file holds one JSON object. The player saves changes automatically and flushes pending changes on normal exit. **Save Settings** writes immediately. Use a writable folder. The home page reports read and write errors. Android uses app storage and the browser uses local storage.
