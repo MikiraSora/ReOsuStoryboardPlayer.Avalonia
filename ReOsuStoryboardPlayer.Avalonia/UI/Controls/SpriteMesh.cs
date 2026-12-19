@@ -67,6 +67,30 @@ internal sealed class SpriteMesh(int capacity) : IDisposable
         SKPoint Rotate(float u, float v) => new(x + (cos * u - sin * v), y + (sin * u + cos * v));
     }
 
+    // Match the device-space quad produced by DrawImage. Applying the canvas
+    // scale after rounding the vertices in storyboard space can move a thin,
+    // rotated edge across a pixel centre. Keep the original texture coordinates.
+    public void AddDeviceQuad(in SKMatrix canvas, SKRect source, SKColor color, float x, float y,
+        float sin, float cos, float ox, float oy, float sx, float sy)
+    {
+        var tx = canvas.TransX + canvas.ScaleX * x;
+        var ty = canvas.TransY + canvas.ScaleY * y;
+        var xx = canvas.ScaleX * cos * sx;
+        var xy = canvas.ScaleY * sin * sx;
+        var yx = canvas.ScaleX * -sin * sy;
+        var yy = canvas.ScaleY * cos * sy;
+        var top = new SKPoint(tx + yx * oy, ty + yy * oy);
+        var bottom = new SKPoint(tx + yx * (oy + source.Height), ty + yy * (oy + source.Height));
+        var left = new SKPoint(xx * ox, xy * ox);
+        var right = new SKPoint(xx * (ox + source.Width), xy * (ox + source.Width));
+        var i = AddTexture(source, color);
+        var positions = batch.Positions;
+        positions[i] = top + left;
+        positions[i + 1] = top + right;
+        positions[i + 2] = bottom + left;
+        positions[i + 3] = bottom + right;
+    }
+
     private int AddTexture(SKRect source, SKColor color)
     {
         var texture = batch.Texture;

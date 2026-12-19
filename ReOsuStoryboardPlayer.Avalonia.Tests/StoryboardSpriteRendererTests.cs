@@ -351,7 +351,11 @@ public class StoryboardSpriteRendererTests
     [InlineData(StoryboardFilterQuality.Low, true, true, 0)]
     [InlineData(StoryboardFilterQuality.None, false, true, 0)]
     [InlineData(StoryboardFilterQuality.Medium, false, true, 0)]
-    [InlineData(StoryboardFilterQuality.High, false, true, 0)]
+    [InlineData(StoryboardFilterQuality.High, false, true, 1)]
+    [InlineData(StoryboardFilterQuality.Medium, true, true, 0)]
+    [InlineData(StoryboardFilterQuality.High, true, true, 0)]
+    [InlineData(StoryboardFilterQuality.Medium, false, false, 0)]
+    [InlineData(StoryboardFilterQuality.High, false, false, 0)]
     public void StandaloneMeshRequiresAdjacentCompatibleSprites(
         StoryboardFilterQuality quality, bool antialias, bool windows, int meshes)
     {
@@ -394,16 +398,140 @@ public class StoryboardSpriteRendererTests
         {
             canvas.Clear(SKColors.Black);
             renderer.Draw(canvas, sprites, source, quality, false, SKRect.Create(10, 4));
-            Assert.Equal(quality == StoryboardFilterQuality.Low ? 1 : 0, renderer.MeshCalls);
+            Assert.Equal(quality == StoryboardFilterQuality.None ? 0 : 1, renderer.MeshCalls);
             Assert.Equal(expected, bitmap.GetPixel(2, 2));
             Assert.Equal(expected, bitmap.GetPixel(8, 2));
         }
 
         Render(first, StoryboardFilterQuality.Low, SKColors.Red);
+        Render(first, StoryboardFilterQuality.Medium, SKColors.Red);
         first.Dispose();
+        Render(second, StoryboardFilterQuality.Medium, SKColors.Blue);
+        Render(second, StoryboardFilterQuality.High, SKColors.Blue);
         Render(second, StoryboardFilterQuality.Low, SKColors.Blue);
         Render(second, StoryboardFilterQuality.None, SKColors.Blue);
         Render(second, StoryboardFilterQuality.Low, SKColors.Blue);
+    }
+
+    [Theory]
+    [InlineData(StoryboardFilterQuality.Medium, true)]
+    [InlineData(StoryboardFilterQuality.Medium, false)]
+    [InlineData(StoryboardFilterQuality.High, true)]
+    [InlineData(StoryboardFilterQuality.High, false)]
+    public void InterleavedAdditiveSpritesStopAtOverlaysAndTransformChanges(
+        StoryboardFilterQuality quality, bool counted)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["a"] = Solid("a", SKColors.White),
+            ["b"] = Solid("b", SKColors.White)
+        });
+        using var renderer = new StoryboardSpriteRenderer(counted, GRBackend.Vulkan);
+        using var bitmap = new SKBitmap(16, 4);
+        using var canvas = new SKCanvas(bitmap);
+        var mask = Sprite("b", 6, SKColors.Lime);
+        var lastMask = Sprite("b", 8, SKColors.Yellow);
+        mask.Scale = lastMask.Scale = new Vector(1, 2);
+        var objects = Evaluate([
+            Sprite("a", 2, SKColors.Red, true), Sprite("b", 2, SKColors.Blue, true), Sprite("a", 4, SKColors.Red, true),
+            Sprite("b", 4, SKColors.Lime),
+            Sprite("a", 6, SKColors.Red, true), Sprite("b", 6, SKColors.Blue, true), Sprite("a", 6, SKColors.Red, true),
+            mask, mask,
+            Sprite("a", 8, SKColors.Red, true), Sprite("b", 8, SKColors.Blue, true),
+            lastMask,
+            Sprite("a", 10, SKColors.Red, true), Sprite("b", 10, SKColors.Blue, true), Sprite("a", 10, SKColors.Lime, true)
+        ]);
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, objects, resources, quality, false, SKRect.Create(16, 4));
+        Assert.Equal(objects.Length, renderer.SpritesDrawn);
+        Assert.Equal(1, renderer.MeshCalls);
+        Assert.Equal(1, renderer.ImageCalls);
+        Assert.Equal(9, renderer.AtlasCalls);
+        Assert.Equal(SKColors.Magenta, bitmap.GetPixel(2, 2));
+        Assert.Equal(SKColors.Lime, bitmap.GetPixel(4, 2));
+        Assert.Equal(SKColors.Lime, bitmap.GetPixel(6, 2));
+        Assert.Equal(SKColors.Yellow, bitmap.GetPixel(8, 2));
+        Assert.Equal(SKColors.White, bitmap.GetPixel(10, 2));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AdditiveBatchesFlushFullBuffersAndReleaseTheirTails(bool counted)
+    {
+        using var resources = new StoryboardResource();
+        var textures = new Dictionary<string, SpriteResource>();
+        for (var i = 0; i < 40; i++)
+            textures[i.ToString()] = Solid(i.ToString(), SKColors.White);
+        resources.PinSpriteInstanceGroups(textures);
+        using var bitmap = new SKBitmap(8, 4);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer(counted, GRBackend.Vulkan);
+        var objects = new List<StoryboardObject>();
+        for (var i = 0; i < 129; i++)
+        {
+            objects.Add(Sprite("0", 2, new SKColor(1, 0, 0), true));
+            objects.Add(Sprite("1", 2, new SKColor(0, 1, 0), true));
+        }
+        foreach (var name in textures.Keys)
+            objects.Add(Sprite(name, 6, new SKColor(0, 0, 1), true));
+        var clip = SKRect.Create(8, 4);
+        var sprites = Evaluate(objects);
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, sprites, resources, StoryboardFilterQuality.Medium, false, clip);
+        Assert.Equal(sprites.Length, renderer.SpritesDrawn);
+        Assert.InRange(renderer.AtlasCalls, textures.Count, textures.Count + 4);
+        Assert.Equal(new SKColor(129, 129, 0), bitmap.GetPixel(2, 2));
+        Assert.Equal(new SKColor(0, 0, 40), bitmap.GetPixel(6, 2));
+
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, [sprites[0]], resources, StoryboardFilterQuality.Medium, false, clip);
+        Assert.Equal(1, renderer.SpritesDrawn);
+        Assert.Equal(new SKColor(1, 0, 0), bitmap.GetPixel(2, 2));
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(6, 2));
+    }
+
+    [Theory]
+    [InlineData(StoryboardFilterQuality.Medium)]
+    [InlineData(StoryboardFilterQuality.High)]
+    public void NonUniformGpuBatchesRespectTheCanvasTransformAndRestoreIt(StoryboardFilterQuality quality)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["tile"] = Solid("tile", SKColors.White),
+            ["other"] = Solid("other", SKColors.Lime)
+        });
+        resources.PackFrames([], s => s.Image.Dispose(), cubic: true);
+        using var bitmap = new SKBitmap(48, 24);
+        using var canvas = new SKCanvas(bitmap);
+        using var renderer = new StoryboardSpriteRenderer(backend: GRBackend.Vulkan);
+        var a = Sprite("tile", 4, SKColors.Red);
+        var b = Sprite("tile", 10, SKColors.Blue);
+        a.Scale = b.Scale = new Vector(2, 1);
+        a.IsHorizonFlip = true;
+        a.OriginOffset = new HalfVector(0.5f, 0);
+        b.Rotate = System.MathF.PI / 2;
+        var sprites = Evaluate([a, b, Sprite("other", 16, SKColors.White)]);
+        canvas.Clear(SKColors.Black);
+        canvas.Translate(6, 3);
+        canvas.Scale(2, 3);
+        var matrix = canvas.TotalMatrix;
+        var clip = SKRect.Create(20, 6);
+        renderer.Draw(canvas, sprites, resources, quality, false, clip);
+        Assert.Equal(matrix, canvas.TotalMatrix);
+        Assert.Equal(1, renderer.MeshCalls);
+        Assert.Equal(1, renderer.AtlasCalls);
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(10, 9));
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(15, 9));
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(26, 13));
+        Assert.Equal(SKColors.Lime, bitmap.GetPixel(38, 9));
+
+        canvas.Skew(0.5f, 0);
+        renderer.Draw(canvas, sprites, resources, quality, false, clip);
+        Assert.Equal(0, renderer.MeshCalls);
+        Assert.Equal(2, renderer.ImageCalls);
     }
 
     [Theory]
@@ -443,7 +571,7 @@ public class StoryboardSpriteRendererTests
     [InlineData(StoryboardFilterQuality.None, false, true, false)]
     [InlineData(StoryboardFilterQuality.Low, false, true, false)]
     [InlineData(StoryboardFilterQuality.Low, true, false, false)]
-    [InlineData(StoryboardFilterQuality.Medium, false, false, false)]
+    [InlineData(StoryboardFilterQuality.Medium, false, true, false)]
     [InlineData(StoryboardFilterQuality.High, false, false, false)]
     [InlineData(StoryboardFilterQuality.None, false, true, true)]
     [InlineData(StoryboardFilterQuality.Low, false, true, true)]
@@ -519,8 +647,10 @@ public class StoryboardSpriteRendererTests
         Assert.Equal(SKColors.Blue, bitmap.GetPixel(4, 2));
     }
 
-    [Fact]
-    public void VulkanMeshFlushesAtCapacityAndDoesNotReplayThePreviousTail()
+    [Theory]
+    [InlineData(StoryboardFilterQuality.Low)]
+    [InlineData(StoryboardFilterQuality.High)]
+    public void VulkanMeshFlushesAtCapacityAndDoesNotReplayThePreviousTail(StoryboardFilterQuality quality)
     {
         using var resources = new StoryboardResource();
         resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
@@ -528,7 +658,7 @@ public class StoryboardSpriteRendererTests
             ["white"] = Solid("white", SKColors.White),
             ["blue"] = Solid("blue", SKColors.Blue)
         });
-        resources.PackFrames([], s => s.Image.Dispose());
+        resources.PackFrames([], s => s.Image.Dispose(), cubic: quality == StoryboardFilterQuality.High);
         using var bitmap = new SKBitmap(16, 4);
         using var canvas = new SKCanvas(bitmap);
         using var renderer = new StoryboardSpriteRenderer(backend: GRBackend.Vulkan);
@@ -540,13 +670,13 @@ public class StoryboardSpriteRendererTests
         System.Array.Fill(sprites, new StoryboardSprite(wide));
         sprites[^1] = new StoryboardSprite(tail);
         var clip = SKRect.Create(16, 4);
-        renderer.Draw(canvas, sprites, resources, StoryboardFilterQuality.Low, false, clip);
+        renderer.Draw(canvas, sprites, resources, quality, false, clip);
         Assert.Equal(2049, renderer.SpritesDrawn);
         Assert.Equal(SkiaBatch.IsSupported(GRBackend.Vulkan) ? 2 : 9, renderer.MeshCalls);
         Assert.Equal(SKColors.Blue, bitmap.GetPixel(12, 2));
 
         canvas.Clear(SKColors.Black);
-        renderer.Draw(canvas, [sprites[0]], resources, StoryboardFilterQuality.Low, false, clip);
+        renderer.Draw(canvas, [sprites[0]], resources, quality, false, clip);
         Assert.Equal(1, renderer.SpritesDrawn);
         Assert.Equal(SKColors.Red, bitmap.GetPixel(3, 2));
         Assert.Equal(SKColors.Black, bitmap.GetPixel(12, 2));
@@ -773,6 +903,173 @@ public class StoryboardSpriteRendererTests
     }
 
     [Fact]
+    public void OpenGlMediumOnlyBatchesUnuploadedTilesWithUniformWhiteMipLevels()
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["solid"] = Solid("solid", SKColors.White, 24),
+            ["tile"] = PaddedTile()
+        });
+        resources.PackFrames([], s => s.Image.Dispose());
+        using var canvas = new SKNoDrawCanvas(120, 40);
+        using var renderer = new StoryboardSpriteRenderer(true, GRBackend.OpenGL, isWindows: true);
+        var a = Sprite("solid", 24, SKColors.Red);
+        var b = Sprite("tile", 80, SKColors.Lime);
+        a.Scale = b.Scale = new Vector(0.25f, 0.5f);
+        var large = Sprite("tile", 90, SKColors.White);
+        large.Scale = new Vector(2, 3);
+        renderer.Draw(canvas, Evaluate([a, a, large, b, b, a, a]), resources,
+            StoryboardFilterQuality.Medium, false, SKRect.Create(120, 40));
+        Assert.Equal(2, renderer.MeshCalls);
+        Assert.Equal(3, renderer.ImageCalls);
+        Assert.Equal(7, renderer.SpritesDrawn);
+    }
+
+    [Fact]
+    public void SwitchingBetweenTrilinearAndMitchellKeepsTheOriginalTextureFilter()
+    {
+        using var resources = new StoryboardResource();
+        using var tile = SKSurface.Create(new SKImageInfo(2, 2));
+        tile.Canvas.Clear(SKColors.Blue);
+        using var red = new SKPaint { Color = SKColors.Red };
+        tile.Canvas.DrawRect(0, 0, 1, 2, red);
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["stripe"] = new("stripe", tile.Snapshot(), s => s.Image.Dispose()),
+            ["other"] = Solid("other", SKColors.Lime)
+        });
+        resources.PackFrames([], s => s.Image.Dispose(), cubic: true);
+        var left = Sprite("stripe", 6, SKColors.White);
+        var right = Sprite("stripe", 18, SKColors.White);
+        left.Scale = right.Scale = new Vector(6, 3);
+        right.IsHorizonFlip = true;
+        var sprites = Evaluate([left, right]);
+        using var renderer = new StoryboardSpriteRenderer(backend: GRBackend.Vulkan);
+        using var direct = new StoryboardSpriteRenderer();
+        using var actual = new SKBitmap(24, 4);
+        using var expected = new SKBitmap(24, 4);
+        using var canvas = new SKCanvas(actual);
+        using var reference = new SKCanvas(expected);
+        var clip = SKRect.Create(24, 4);
+
+        SKColor Check(StoryboardFilterQuality quality)
+        {
+            canvas.Clear(SKColors.Black);
+            reference.Clear(SKColors.Black);
+            renderer.Draw(canvas, sprites, resources, quality, false, clip);
+            direct.Draw(reference, sprites, resources, quality, false, clip);
+            Assert.Equal(1, renderer.MeshCalls);
+            Assert.Equal(2, direct.ImageCalls);
+            for (var x = 0; x < actual.Width; x++)
+            {
+                var a = actual.GetPixel(x, 2);
+                var b = expected.GetPixel(x, 2);
+                Assert.InRange(System.Math.Abs(a.Red - b.Red), 0, 2);
+                Assert.InRange(System.Math.Abs(a.Blue - b.Blue), 0, 2);
+                Assert.Equal(0, a.Green);
+            }
+            return actual.GetPixel(3, 2);
+        }
+
+        var medium = Check(StoryboardFilterQuality.Medium);
+        Assert.NotEqual(medium, Check(StoryboardFilterQuality.High));
+        Assert.Equal(medium, Check(StoryboardFilterQuality.Medium));
+    }
+
+    [Theory]
+    [InlineData(StoryboardFilterQuality.None)]
+    [InlineData(StoryboardFilterQuality.Low)]
+    [InlineData(StoryboardFilterQuality.Medium)]
+    [InlineData(StoryboardFilterQuality.High)]
+    public void RepeatedAnchorsPreserveOffsetsAcrossTextureAndTransformChanges(StoryboardFilterQuality quality)
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["a"] = Solid("a", SKColors.Red),
+            ["b"] = Solid("b", SKColors.Blue, 6)
+        });
+        resources.PackFrames([], s => s.Image.Dispose(), cubic: true);
+        static StoryboardObject Tile(string path, float x, float offsetX, float offsetY, float scale = 2)
+        {
+            var sprite = Sprite(path, x, SKColors.White);
+            sprite.Postion = new Vector(x, 6);
+            sprite.Scale = new Vector(scale, scale);
+            sprite.OriginOffset = new HalfVector(offsetX, offsetY);
+            return sprite;
+        }
+
+        var flipped = Tile("b", 60, 0.5f, 0.5f);
+        flipped.IsHorizonFlip = true;
+        // Adjacent half values can put the left edge on opposite sides of a pixel centre.
+        const float nextHalf = 0.5f + 1f / 2048;
+        var sprites = Evaluate([
+            Tile("a", 6, 0.5f, 0.5f), Tile("a", 14, 0.5f, 0.5f, 3),
+            Tile("b", 28, 0.5f, 0.5f), Tile("b", 42.503f, nextHalf, 0.5f),
+            flipped, Tile("b", 68, 0, 0), Tile("a", 80, 0.5f, 0.5f),
+            Tile("b", 86, -0.5f, -0.5f)
+        ]);
+        using var renderer = new StoryboardSpriteRenderer(backend: GRBackend.Vulkan);
+        using var bitmap = new SKBitmap(100, 12);
+        using var canvas = new SKCanvas(bitmap);
+        var clip = SKRect.Create(bitmap.Width, bitmap.Height);
+        canvas.Clear(SKColors.Black);
+        foreach (var sprite in sprites)
+            renderer.Draw(canvas, [sprite], resources, quality, false, clip);
+        var expected = bitmap.Pixels;
+        Assert.Contains(SKColors.Red, expected);
+        Assert.Contains(SKColors.Blue, expected);
+
+        canvas.Clear(SKColors.Black);
+        renderer.Draw(canvas, sprites, resources, quality, false, clip);
+        Assert.Equal(sprites.Length, renderer.SpritesDrawn);
+        Assert.Equal(expected, bitmap.Pixels);
+    }
+
+    [Fact]
+    public void MediumUsesTheAtlasOnlyForMagnificationAlongBothAxes()
+    {
+        using var resources = new StoryboardResource();
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource>
+        {
+            ["a"] = Solid("a", SKColors.Red),
+            ["b"] = Solid("b", SKColors.Blue)
+        });
+        resources.PackFrames([], s => s.Image.Dispose());
+        using var renderer = new StoryboardSpriteRenderer(backend: GRBackend.Vulkan);
+        using var canvas = new SKNoDrawCanvas(40, 20);
+        var a = Sprite("a", 5, SKColors.White);
+        var b = Sprite("b", 12, SKColors.White);
+        a.Scale = b.Scale = new Vector(2, 2);
+        var small = Sprite("a", 8, SKColors.White);
+        small.Scale = new Vector(0.5f, 0.5f);
+        var hidden = Sprite("b", 10, SKColors.Transparent);
+        var collapsed = Sprite("b", 11, SKColors.White);
+        collapsed.Scale = new Vector(0, 2);
+
+        void Check(int calls, params StoryboardObject[] objects)
+        {
+            renderer.Draw(canvas, Evaluate([.. objects]), resources,
+                StoryboardFilterQuality.Medium, false, SKRect.Create(40, 20));
+            Assert.Equal(calls, renderer.AtlasCalls);
+        }
+
+        Check(1, a, b);
+        Check(2, small, b);
+        Check(2, a, small, b);
+        // An invisible sprite does not break the run. Both sizes of "a" must
+        // use the standalone texture, leaving only "b" on the atlas.
+        Check(2, a, hidden, small, b);
+        Check(2, a, collapsed, small, b);
+        canvas.Scale(2, 0.25f);
+        Check(2, a, b);
+        canvas.ResetMatrix();
+        canvas.Scale(0.25f, 2);
+        Check(2, a, b);
+    }
+
+    [Fact]
     public void ReplacingATextureUpdatesItsSourceBounds()
     {
         using var resource = Solid("test", SKColors.White);
@@ -786,16 +1083,20 @@ public class StoryboardSpriteRendererTests
     }
 
     [Theory]
-    [InlineData(StoryboardFilterQuality.Low, false)]
-    [InlineData(StoryboardFilterQuality.Low, true)]
-    [InlineData(StoryboardFilterQuality.High, false)]
-    public void AnimationFramesKeepTheirEdgesAndColors(StoryboardFilterQuality quality, bool antialias)
+    [InlineData(StoryboardFilterQuality.Low, false, false, 1)]
+    [InlineData(StoryboardFilterQuality.Low, true, false, 0)]
+    [InlineData(StoryboardFilterQuality.High, false, false, 2)]
+    [InlineData(StoryboardFilterQuality.High, false, true, 1)]
+    [InlineData(StoryboardFilterQuality.High, true, true, 0)]
+    [InlineData(StoryboardFilterQuality.Medium, false, true, 1)]
+    public void AnimationFramesKeepTheirEdgesAndColors(StoryboardFilterQuality quality, bool antialias,
+        bool cubic, int batches)
     {
         using var resources = new StoryboardResource();
         var red = Solid("red", SKColors.Red);
         var blue = Solid("blue", SKColors.Blue);
         resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource> { ["red"] = red, ["blue"] = blue });
-        resources.PackFrames([red, blue], s => s.Image.Dispose());
+        resources.PackFrames([red, blue], s => s.Image.Dispose(), cubic: cubic);
         Assert.NotNull(resources.Atlas);
 
         var first = Sprite("red", 4, SKColors.White);
@@ -803,9 +1104,10 @@ public class StoryboardSpriteRendererTests
         first.Scale = second.Scale = new Vector(4, 4);
         using var bitmap = new SKBitmap(16, 4);
         using var canvas = new SKCanvas(bitmap);
-        using var renderer = new StoryboardSpriteRenderer();
+        using var renderer = new StoryboardSpriteRenderer(backend: GRBackend.Vulkan);
         canvas.Clear(SKColors.Black);
         renderer.Draw(canvas, Evaluate([first, second]), resources, quality, antialias, SKRect.Create(16, 4));
+        Assert.Equal(batches, renderer.AtlasCalls);
         for (var x = 0; x < bitmap.Width; x++)
             Assert.Equal(x < 8 ? SKColors.Red : SKColors.Blue, bitmap.GetPixel(x, 2));
     }

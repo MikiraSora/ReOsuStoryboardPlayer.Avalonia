@@ -33,8 +33,10 @@ public class SpriteAtlasTests
             Color = ByteVec4.Full
         }).ToList();
 
-    [Fact]
-    public void RepeatedTextureSwitchesShareOneDrawAndKeepTheLastLayerOnTop()
+    [Theory]
+    [InlineData(StoryboardFilterQuality.Low)]
+    [InlineData(StoryboardFilterQuality.High)]
+    public void RepeatedTextureSwitchesShareOneDrawAndKeepTheLastLayerOnTop(StoryboardFilterQuality quality)
     {
         using var resources = new StoryboardResource();
         var red = Tile("red", SKColors.Red, 300, 8);
@@ -46,20 +48,35 @@ public class SpriteAtlasTests
             ["red"] = red, ["blue"] = blue, ["frame"] = frame, ["rare"] = rare
         });
         var sprites = Alternating(64);
-        resources.PackFrames([frame], s => s.Image.Dispose(), sprites);
+        resources.PackFrames([frame], s => s.Image.Dispose(), sprites, cubic: quality == StoryboardFilterQuality.High);
 
-        Assert.NotNull(resources.Atlas);
-        Assert.False(frame.AtlasSource.IsEmpty);
-        Assert.False(red.AtlasSource.IsEmpty);
-        Assert.False(blue.AtlasSource.IsEmpty);
-        Assert.True(rare.AtlasSource.IsEmpty);
-        Assert.Equal(new[] { resources.Atlas, rare }, resources.Textures);
+        if (quality == StoryboardFilterQuality.High)
+        {
+            Assert.NotNull(resources.CubicAtlas);
+            Assert.False(frame.CubicAtlasSource.IsEmpty);
+            Assert.False(red.CubicAtlasSource.IsEmpty);
+            Assert.False(blue.CubicAtlasSource.IsEmpty);
+            Assert.True(rare.CubicAtlasSource.IsEmpty);
+            // Only one sprite fits the standard atlas, so all originals need
+            // the same uploads they had before cubic batching was enabled.
+            Assert.Null(resources.Atlas);
+            Assert.True(resources.Textures.ToHashSet().SetEquals([resources.CubicAtlas, red, blue, frame, rare]));
+        }
+        else
+        {
+            Assert.NotNull(resources.Atlas);
+            Assert.False(frame.AtlasSource.IsEmpty);
+            Assert.False(red.AtlasSource.IsEmpty);
+            Assert.False(blue.AtlasSource.IsEmpty);
+            Assert.True(rare.AtlasSource.IsEmpty);
+            Assert.Equal(new[] { resources.Atlas, rare }, resources.Textures);
+        }
         using var bitmap = new SKBitmap(320, 16);
         using var canvas = new SKCanvas(bitmap);
         using var renderer = new StoryboardSpriteRenderer(true, GRBackend.Vulkan);
         canvas.Clear(SKColors.Black);
         renderer.Draw(canvas, sprites.Select(s => new StoryboardSprite(s)).ToArray(), resources,
-            StoryboardFilterQuality.Low, false, SKRect.Create(320, 16));
+            quality, false, SKRect.Create(320, 16));
         Assert.Equal(1, renderer.AtlasCalls);
         Assert.Equal(64, renderer.SpritesDrawn);
         Assert.Equal(SKColors.Red, bitmap.GetPixel(10, 8));
@@ -148,6 +165,68 @@ public class SpriteAtlasTests
         Assert.Equal(3, packed.Count);
         Assert.InRange(width, 302, 512);
         Assert.InRange(height, 24, 512);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HighAndMediumShareOnePageUntilSwitchingToNoneOrLow(bool switchToLowerQuality)
+    {
+        var disposed = 0;
+        using (var resources = new StoryboardResource())
+        {
+            var red = Tile("red", SKColors.Red, 4, 5);
+            var blue = Tile("blue", SKColors.Blue, 3, 2);
+            resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource> { ["red"] = red, ["blue"] = blue });
+            resources.PackFrames([], s => { disposed++; s.Image.Dispose(); }, cubic: true);
+            Assert.Equal(SKRect.Create(1, 1, 4, 5), red.AtlasSource);
+            Assert.Equal(SKRect.Create(2, 2, 4, 5), red.CubicAtlasSource);
+            Assert.Equal(new[] { resources.CubicAtlas }, resources.Textures);
+
+            using var renderer = new StoryboardSpriteRenderer(backend: GRBackend.Vulkan);
+            using var canvas = new SKNoDrawCanvas(1280, 960);
+            var sprites = Alternating(4).Select(o => new StoryboardSprite(o)).ToArray();
+            void Render(StoryboardFilterQuality quality)
+            {
+                renderer.DrawFrame(canvas, sprites, resources, quality, false, false, 1280, 960);
+                Assert.Equal(1, renderer.AtlasCalls);
+            }
+
+            Render(StoryboardFilterQuality.High);
+            Render(StoryboardFilterQuality.Medium);
+            if (switchToLowerQuality)
+            {
+                Render(StoryboardFilterQuality.None);
+                var standard = resources.Atlas;
+                Assert.NotNull(standard);
+                Assert.NotSame(resources.CubicAtlas, standard);
+                Render(StoryboardFilterQuality.High);
+                Render(StoryboardFilterQuality.Low);
+                Assert.Same(standard, resources.Atlas);
+            }
+        }
+        Assert.Equal(switchToLowerQuality ? 2 : 1, disposed);
+    }
+
+    [Fact]
+    public void CubicPackingReplicatesTwoTexelsOnAllEdgesAndCorners()
+    {
+        using var resources = new StoryboardResource();
+        var red = Tile("red", SKColors.Red, 1, 1);
+        var blue = Tile("blue", SKColors.Blue, 5, 3);
+        resources.PinSpriteInstanceGroups(new Dictionary<string, SpriteResource> { ["red"] = red, ["blue"] = blue });
+        resources.PackFrames([red, blue], s => s.Image.Dispose(), cubic: true);
+
+        Assert.NotNull(resources.CubicAtlas);
+        using var pixels = resources.CubicAtlas.Image.PeekPixels();
+        foreach (var sprite in new[] { red, blue })
+        {
+            var rect = sprite.CubicAtlasSource;
+            Assert.False(rect.IsEmpty);
+            for (var y = (int)rect.Top - 2; y < rect.Bottom + 2; y++)
+            for (var x = (int)rect.Left - 2; x < rect.Right + 2; x++)
+                Assert.Equal(sprite == red ? SKColors.Red : SKColors.Blue, pixels.GetPixelColor(x, y));
+        }
     }
 
     [Fact]

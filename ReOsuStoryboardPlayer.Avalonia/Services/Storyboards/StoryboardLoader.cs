@@ -111,11 +111,9 @@ public class StoryboardLoader
         var objectList = StoryboardParser.CombineLayers(osuObjects, osbObjects);
         logger.LogInformationEx($"Loaded {objectList.Count} storyboard objects.");
 
-        // Moving texels can change nearest-neighbour selection. Other filters
-        // and antialiased draws use the original images instead of the atlas.
-        var expandAtlas = OperatingSystem.IsWindows() &&
-            playerSettings is { FilterQuality: StoryboardFilterQuality.Low, AntiAliasing: false };
-        var resource = await BuildStoryboardResource(fsRoot, objectList, string.Empty, expandAtlas);
+        var atlasQuality = OperatingSystem.IsWindows() && playerSettings is { AntiAliasing: false }
+            ? playerSettings.FilterQuality : StoryboardFilterQuality.None;
+        var resource = await BuildStoryboardResource(fsRoot, objectList, string.Empty, atlasQuality);
 
         logger.LogInformationEx("rebuild skImage as gpu texture resources at render context...");
         renderManager.InvokeInRender(drawingContext =>
@@ -148,7 +146,7 @@ public class StoryboardLoader
                 {
                     // Inspect large standalone textures before upload. Upload the same
                     // decoded pixels so we never need to read the image back from the GPU.
-                    var raster = trimTextures && sprite != resource.Atlas && img.AlphaType == SKAlphaType.Premul &&
+                    var raster = trimTextures && sprite != resource.UploadAtlas && img.AlphaType == SKAlphaType.Premul &&
                         sprite.Source.Width * sprite.Source.Height >= 128 * 1024 ? img.ToRasterImage(true) : null;
                     // An already rasterized image can be returned unchanged.
                     using var decoded = ReferenceEquals(raster, img) ? null : raster;
@@ -253,7 +251,7 @@ public class StoryboardLoader
     }
 
     private async ValueTask<StoryboardResource> BuildStoryboardResource(ISimpleDirectory fsRoot,
-        IReadOnlyList<StoryboardObject> storyboardObjectList, string folder_path, bool expandAtlas)
+        IReadOnlyList<StoryboardObject> storyboardObjectList, string folder_path, StoryboardFilterQuality atlasQuality)
     {
         Dictionary<string, SpriteResource> CacheDrawSpriteInstanceMap = new();
         var frames = new HashSet<SpriteResource>();
@@ -296,7 +294,10 @@ public class StoryboardLoader
             }
 
         resource.PinSpriteInstanceGroups(CacheDrawSpriteInstanceMap);
-        resource.PackFrames(frames, OnDisposeSpriteResource, expandAtlas ? storyboardObjectList : null);
+        // Keep the nearest-neighbour layout stable. Only cubic needs a wider border.
+        resource.PackFrames(frames, OnDisposeSpriteResource,
+            atlasQuality is StoryboardFilterQuality.Low or StoryboardFilterQuality.High ? storyboardObjectList : null,
+            cubic: atlasQuality == StoryboardFilterQuality.High);
 
         return resource;
 

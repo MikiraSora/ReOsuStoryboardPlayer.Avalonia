@@ -25,6 +25,7 @@ public class SpriteResource(string name, SKImage image, Action<SpriteResource> d
 
     internal bool WhiteAtlasTile { get; set; }
     internal SKRect AtlasSource { get; set; }
+    internal SKRect CubicAtlasSource { get; set; }
     // Coordinates in the atlas for packed sprites, otherwise in the image.
     // Empty means to draw the original rectangle.
     internal SKRect TrimmedSource { get; set; }

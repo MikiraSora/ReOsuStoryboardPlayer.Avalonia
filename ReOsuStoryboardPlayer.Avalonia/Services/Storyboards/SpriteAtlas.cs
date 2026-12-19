@@ -11,7 +11,7 @@ internal static class SpriteAtlas
     // Only promote textures that repeatedly interrupt another draw in Z order.
     // Two objects can share a frame at either endpoint of their lifetimes.
     public static void PackFrequentTextures(StoryboardResource resources, IReadOnlyList<StoryboardObject> objects,
-        List<SpriteResource> packed, int side, ref int width, ref int height)
+        List<SpriteResource> packed, int side, ref int width, ref int height, int padding = 1)
     {
         const int minimumSwitches = 32;
         var switches = new Dictionary<SpriteResource, int>();
@@ -57,8 +57,8 @@ internal static class SpriteAtlas
         if (extra.Count == 0 || extra.Count + packed.Count < 2)
             return;
 
-        // Stage a compact layout. Preserve all animation frames and glyphs and
-        // at most 1 MiB of additional RGBA storage after replacing standalone uploads.
+        // Preserve all animation frames and glyphs. Allow at most 1 MiB of RGBA
+        // packing overhead beyond the old page and the promoted texels.
         var budget = width * height + extra.Sum(s => (long)s.Source.Width * (long)s.Source.Height) + 256 * 1024;
         var sprites = packed.Concat(extra).OrderByDescending(s => s.Source.Height).ToArray();
         var locations = new SKRect[sprites.Length];
@@ -66,15 +66,15 @@ internal static class SpriteAtlas
         int usedWidth = 0, usedHeight = 0;
         for (var i = 0; i < sprites.Length; i++)
         {
-            var w = (int)sprites[i].Source.Width + 2;
-            var h = (int)sprites[i].Source.Height + 2;
+            var w = (int)sprites[i].Source.Width + 2 * padding;
+            var h = (int)sprites[i].Source.Height + 2 * padding;
             var (x, y) = FindSpace(skyline, w);
             if (y + h > side)
                 return;
             skyline.AsSpan(x, w).Fill(y + h);
             usedWidth = Math.Max(usedWidth, x + w);
             usedHeight = Math.Max(usedHeight, y + h);
-            locations[i] = SKRect.Create(x + 1, y + 1, w - 2, h - 2);
+            locations[i] = SKRect.Create(x + padding, y + padding, w - 2 * padding, h - 2 * padding);
         }
         if (usedWidth * usedHeight > budget)
             return;

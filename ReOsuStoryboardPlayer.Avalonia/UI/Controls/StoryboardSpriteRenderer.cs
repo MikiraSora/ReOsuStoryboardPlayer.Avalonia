@@ -1,9 +1,11 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Core.Kernel;
+using ReOsuStoryboardPlayer.Core.PrimitiveValue;
 using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
@@ -19,10 +21,26 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         public readonly SKRect[] Sources = new SKRect[length];
         public readonly SKRotationScaleMatrix[] Transforms = new SKRotationScaleMatrix[length];
         public readonly SKColor[] Colors = new SKColor[length];
+
+        public void CopyTo(Buffer target, int offset, int count)
+        {
+            Array.Copy(Sources, 0, target.Sources, offset, count);
+            Array.Copy(Transforms, 0, target.Transforms, offset, count);
+            Array.Copy(Colors, 0, target.Colors, offset, count);
+        }
     }
 
-    private readonly Buffer batch;
+    private readonly Buffer atlasBuffer;
     private readonly Buffer[] tails;
+    private const int MaxAdditiveTextures = 32;
+    private const int AdditiveCapacity = 128;
+    private struct AdditiveRun
+    {
+        public SKImage Image;
+        public Buffer Sprites;
+        public int Count;
+    }
+    private AdditiveRun[] additiveRuns;
     private readonly SKPaint atlasPaint = new();
     private readonly SKPaint imagePaint = new() { Color = SKColors.White };
     private bool imageAdditive;
@@ -61,7 +79,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         counted = useCountedBatches && SkiaBatch.IsSupported(backend);
         mesh = new SpriteMesh(batchMixedTransforms && counted ? 2048 : 256);
         capacity = counted ? 4096 : 1024;
-        batch = new Buffer(capacity);
+        atlasBuffer = new Buffer(capacity);
         tails = counted ? null : new Buffer[capacity];
     }
 
@@ -102,8 +120,9 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             var clipRect = SKRect.Create(-widescreenOffsetX, 0, storyboardWidth, storyboardHeight);
             canvas.ClipRect(clipRect);
 
-            var start = !antialias && quality is (StoryboardFilterQuality.None or StoryboardFilterQuality.Low) &&
-                resources.Atlas?.Image != null ? DrawBackground(canvas, objects, resources, clipRect) : 0;
+            var start = !antialias && (batchMixedTransforms ||
+                quality is StoryboardFilterQuality.None or StoryboardFilterQuality.Low) &&
+                resources.UploadAtlas?.Image != null ? DrawBackground(canvas, objects, resources, clipRect) : 0;
             Draw(canvas, objects[start..], resources, quality, antialias, clipRect);
             if (start != 0)
                 SpritesDrawn++;
@@ -132,8 +151,8 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             if (sprite is not { WhiteAtlasTile: true, Image: not null } || !canvas.IsClipRect)
                 continue;
 
-            var w = sprite.AtlasSource.Width * obj.Scale.X * 0.5f;
-            var h = sprite.AtlasSource.Height * obj.Scale.Y * 0.5f;
+            var w = sprite.Source.Width * obj.Scale.X * 0.5f;
+            var h = sprite.Source.Height * obj.Scale.Y * 0.5f;
             // Skia expands the local clip bounds for conservative rejection.
             var bounds = canvas.LocalClipBounds;
             if (!(float.IsFinite(w) && float.IsFinite(h) &&
@@ -157,9 +176,26 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             antialiasImages = antialias;
             imagePaint.IsAntialias = antialias;
         }
-        var atlas = !antialias && quality is (StoryboardFilterQuality.None or StoryboardFilterQuality.Low)
-            ? resources.Atlas?.Image : null;
         var batchImages = batchMixedTransforms && !antialias && quality == StoryboardFilterQuality.Low;
+        var deviceQuads = batchMixedTransforms && !antialias &&
+            quality is StoryboardFilterQuality.Medium or StoryboardFilterQuality.High;
+        var matrix = deviceQuads ? canvas.TotalMatrix : default;
+        deviceQuads = deviceQuads && matrix.SkewX == 0 && matrix.SkewY == 0 &&
+            matrix.Persp0 == 0 && matrix.Persp1 == 0 && matrix.Persp2 == 1;
+        // Mitchell needs a two-texel border, even after a live filter change.
+        // Trilinear filtering can share level zero only under magnification.
+        // Bound the minimum stretch through any rotation and stay clear of LOD 1.
+        var magnifiedOnly = deviceQuads && quality == StoryboardFilterQuality.Medium && Backend == GRBackend.Vulkan;
+        var glMipmaps = deviceQuads && quality == StoryboardFilterQuality.Medium && Backend == GRBackend.OpenGL;
+        var minScale = magnifiedOnly ? 1.0625f / Math.Min(Math.Abs(matrix.ScaleX), Math.Abs(matrix.ScaleY)) : 0;
+        // After a switch from High the wider page is already uploaded. Reuse
+        // its level zero for magnification, still using Medium's sampler.
+        var useCubicAtlas = deviceQuads && (quality == StoryboardFilterQuality.High ||
+            (magnifiedOnly && resources.CubicAtlas != null));
+        var atlas = useCubicAtlas ? resources.CubicAtlas?.Image :
+            !antialias && (magnifiedOnly || quality is StoryboardFilterQuality.None or StoryboardFilterQuality.Low)
+                ? resources.Atlas?.Image : null;
+        var batchStandalone = batchImages || deviceQuads;
         mesh.BeginFrame(resources, sampling);
         string lastPath = null, previousPath = null;
         SpriteResource sprite = null, previousSprite = null;
@@ -171,17 +207,20 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         var trimmed = false;
         var centerLeft = 0f;
         var centerTop = 0f;
+        var particleOrigin = 0u;
+        var particleLeft = 0f;
+        var particleTop = 0f;
         var additive = false;
         var count = 0;
-        var sources = batch.Sources;
-        var transforms = batch.Transforms;
-        var colors = batch.Colors;
+        var pending = 0;
+        var sources = atlasBuffer.Sources;
+        var transforms = atlasBuffer.Transforms;
+        var colors = atlasBuffer.Colors;
 
         for (var i = 0; i < objects.Length; i++)
         {
             ref readonly var obj = ref objects[i];
-            // Cull uniformly collapsed sprites before looking up their texture.
-            if (obj.Color.W == 0 || obj.Scale.X == 0)
+            if (SkipBeforeLookup(obj))
                 continue;
 
             if (!ReferenceEquals(lastPath, obj.ImageFilePath))
@@ -195,29 +234,50 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 texture = sprite?.Image;
                 if (texture != null)
                 {
-                    var packed = atlas != null && !sprite.AtlasSource.IsEmpty;
-                    var original = packed ? sprite.AtlasSource : sprite.Source;
+                    // ANGLE can select different mip levels for a lazily uploaded
+                    // image in a mesh. A white tile is identical at every level.
+                    if (glMipmaps)
+                        batchStandalone = sprite.WhiteAtlasTile || texture.IsTextureBacked;
+                    var region = useCubicAtlas ? sprite.CubicAtlasSource : sprite.AtlasSource;
+                    var packed = atlas != null && !region.IsEmpty;
+                    // A texture choice lasts until the next lookup. Only use the
+                    // atlas if the next sprite will force a fresh choice of LOD.
+                    if (packed && magnifiedOnly)
+                        packed = Math.Min(Math.Abs(obj.Scale.X), Math.Abs(obj.Scale.Y)) >= minScale &&
+                            (i + 1 == objects.Length || (!SkipBeforeLookup(objects[i + 1]) &&
+                                obj.ImageFilePath != objects[i + 1].ImageFilePath));
+                    var original = packed ? region : sprite.Source;
                     trimmed = batchImages && !sprite.TrimmedSource.IsEmpty && (atlas != null || sprite.AtlasSource.IsEmpty);
                     source = trimmed ? sprite.TrimmedSource : original;
                     current = packed ? atlas : texture;
                     // Trimming changes the quad, never the storyboard's pivot.
                     centerLeft = source.Left - original.MidX;
                     centerTop = source.Top - original.MidY;
+                    particleOrigin = 0;
+                    particleLeft = centerLeft;
+                    particleTop = centerTop;
                 }
             }
             if (texture == null)
                 continue;
 
-            // Most particles are centred and unrotated. Feed the current atlas
-            // batch directly, without converting half-precision anchor offsets.
+            // Uniform particles often share the same pivot for the entire run.
             var scale = obj.Scale.X;
             if (current == batchImage && additive == obj.IsAdditive && mesh.Count == 0 &&
                 scale == obj.Scale.Y && scale > 0 && obj.Rotate == 0 &&
-                !obj.IsHorizonFlip && !obj.IsVerticalFlip &&
-                obj.OriginOffset.X.IsZero && obj.OriginOffset.Y.IsZero)
+                !obj.IsHorizonFlip && !obj.IsVerticalFlip)
             {
-                var left = obj.Position.X + centerLeft * scale;
-                var top = obj.Position.Y + centerTop * scale;
+                // HalfVector.Equals tolerates a one-ULP difference. Compare the
+                // two half values exactly before reusing a texture-space offset.
+                var origin = Unsafe.BitCast<HalfVector, uint>(obj.OriginOffset);
+                if (origin != particleOrigin)
+                {
+                    particleOrigin = origin;
+                    particleLeft = centerLeft - sprite.Source.Width * obj.OriginOffset.X;
+                    particleTop = centerTop + sprite.Source.Height * obj.OriginOffset.Y;
+                }
+                var left = obj.Position.X + particleLeft * scale;
+                var top = obj.Position.Y + particleTop * scale;
                 if (left >= clip.Right || top >= clip.Bottom ||
                     left + source.Width * scale <= clip.Left || top + source.Height * scale <= clip.Top)
                     continue;
@@ -227,7 +287,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 colors[count] = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
                 if (++count == capacity)
                 {
-                    Flush(canvas, batchImage, sampling, additive, count);
+                    Flush(canvas, batchImage, sampling, additive, atlasBuffer, count);
                     count = 0;
                 }
                 continue;
@@ -240,8 +300,9 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             var sy = obj.IsVerticalFlip ? -obj.Scale.Y : obj.Scale.Y;
             var ox = obj.OriginOffset.X.IsZero ? centerLeft : centerLeft + sprite.Source.Width * (sx < 0 ? obj.OriginOffset.X : -obj.OriginOffset.X);
             var oy = obj.OriginOffset.Y.IsZero ? centerTop : centerTop + sprite.Source.Height * (sy < 0 ? -obj.OriginOffset.Y : obj.OriginOffset.Y);
-            var (rotationSin, rotationCos) = antialias || obj.Rotate == 0 ? (0f, 1f) : Rotation(obj.Rotate);
-            if (!antialias && (obj.Rotate != 0 || (sx != sy && current != atlas)) &&
+            var (rotationSin, rotationCos) = antialias || obj.Rotate == 0 ? (0f, 1f)
+                : deviceQuads && sx != sy ? ImageRotation(obj.Rotate) : Rotation(obj.Rotate);
+            if (!antialias && (obj.Rotate != 0 || (sx != sy && (current != atlas || deviceQuads))) &&
                 !clip.Contains(obj.Position.X, obj.Position.Y) &&
                 IsOutside(clip, obj.Position.X, obj.Position.Y, rotationSin, rotationCos,
                     ox * sx, oy * sy, -0.5f * source.Width * sx, -0.5f * source.Height * sy))
@@ -256,7 +317,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             {
                 useMesh = sx != sy
                     ? obj.Rotate == 0 || batchRotatedTransforms
-                    : sameTexture && (batchMixedTransforms
+                    : !deviceQuads && sameTexture && (batchMixedTransforms
                         ? additive == obj.IsAdditive
                         : obj.Rotate == 0 && texture == meshTexture);
             }
@@ -264,22 +325,27 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             {
                 // Larger textures cannot share the atlas, but adjacent quads can
                 // still share a shader. Leave isolated images on DrawImage.
-                useMesh = batchImages && sx != sy && ((sameTexture && additive == obj.IsAdditive) ||
+                useMesh = batchStandalone && sx != sy && ((sameTexture && additive == obj.IsAdditive) ||
                     (i + 1 < objects.Length && CanBatchTogether(obj, objects[i + 1])));
             }
             if (mesh.Count > 0 && (!useMesh || !sameTexture || additive != obj.IsAdditive))
-                FlushMesh(canvas, batchImage, additive);
+                FlushMesh(canvas, batchImage, additive, deviceQuads);
 
             if (useMesh || sx != sy || antialias)
             {
-                if (count != 0)
+                if (count != 0 || pending != 0)
                 {
-                    Flush(canvas, batchImage, sampling, additive, count);
+                    FinishAtlas(canvas, batchImage, sampling, additive, count, false, ref pending);
                     count = 0;
                 }
                 if (useMesh)
                 {
-                    if (obj.Rotate == 0)
+                    if (deviceQuads)
+                    {
+                        mesh.AddDeviceQuad(matrix, source, color, obj.Position.X, obj.Position.Y,
+                            rotationSin, rotationCos, ox, oy, sx, sy);
+                    }
+                    else if (obj.Rotate == 0)
                     {
                         var left = obj.Position.X + ox * sx;
                         var top = obj.Position.Y + oy * sy;
@@ -300,7 +366,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                     meshTexture = texture;
                     additive = obj.IsAdditive;
                     if (mesh.Count == mesh.Capacity)
-                        FlushMesh(canvas, batchImage, additive);
+                        FlushMesh(canvas, batchImage, additive, deviceQuads);
                     continue;
                 }
                 ImageCalls++;
@@ -309,12 +375,11 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 continue;
             }
 
-            // Only combine adjacent sprites. Sorting by texture would change alpha compositing.
             if (current != batchImage || additive != obj.IsAdditive)
             {
-                if (count != 0)
+                if (count != 0 || pending != 0)
                 {
-                    Flush(canvas, batchImage, sampling, additive, count);
+                    FinishAtlas(canvas, batchImage, sampling, additive, count, deviceQuads && obj.IsAdditive, ref pending);
                     count = 0;
                 }
                 batchImage = current;
@@ -346,15 +411,15 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             colors[count] = color;
             if (++count == capacity)
             {
-                Flush(canvas, batchImage, sampling, additive, count);
+                Flush(canvas, batchImage, sampling, additive, atlasBuffer, count);
                 count = 0;
             }
         }
 
-        if (count != 0)
-            Flush(canvas, batchImage, sampling, additive, count);
+        if (count != 0 || pending != 0)
+            FinishAtlas(canvas, batchImage, sampling, additive, count, false, ref pending);
         if (mesh.Count > 0)
-            FlushMesh(canvas, batchImage, additive);
+            FlushMesh(canvas, batchImage, additive, deviceQuads);
     }
 
     // Particles can share the same angle while moving and fading independently.
@@ -367,6 +432,18 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         }
         return lastRotation;
     }
+
+    private (float Sin, float Cos) ImageRotation(float radians)
+    {
+        // SKCanvas.RotateRadians goes through degrees. Match Skia's rounding
+        // and its snap to zero near multiples of a quarter turn.
+        var (sin, cos) = Rotation(radians * (180f / MathF.PI) * (MathF.PI / 180f));
+        const float threshold = 1f / 65536;
+        return (MathF.Abs(sin) <= threshold ? 0 : sin, MathF.Abs(cos) <= threshold ? 0 : cos);
+    }
+
+    private static bool SkipBeforeLookup(in StoryboardSprite sprite) =>
+        sprite.Color.W == 0 || sprite.Scale.X == 0;
 
     private static bool CanBatchTogether(in StoryboardSprite obj, in StoryboardSprite next) =>
         obj.IsAdditive == next.IsAdditive && obj.ImageFilePath == next.ImageFilePath &&
@@ -396,14 +473,85 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                MathF.Abs(dy * cos - dx * sin) > height + clipX * s + clipY * c + guard;
     }
 
-    private void FlushMesh(SKCanvas canvas, SKImage image, bool additive)
+    private void FlushMesh(SKCanvas canvas, SKImage image, bool additive, bool deviceQuads)
     {
         SpritesDrawn += mesh.Count;
         MeshCalls++;
-        mesh.Draw(canvas, image, additive, counted);
+        if (!deviceQuads)
+        {
+            mesh.Draw(canvas, image, additive, counted);
+            return;
+        }
+        canvas.Save();
+        try
+        {
+            canvas.ResetMatrix();
+            mesh.Draw(canvas, image, additive, counted);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
     }
 
-    private void Flush(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, bool additive, int count)
+    // Plus sums non-negative channels, so consecutive additive runs may share
+    // a draw by texture. End the span before any SrcOver, mesh or image draw.
+    private void FinishAtlas(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, bool additive,
+        int count, bool nextAdditive, ref int pending)
+    {
+        if (count != 0)
+        {
+            if (additive && count <= AdditiveCapacity && (nextAdditive || pending != 0))
+                QueueAdditive(canvas, image, sampling, count, ref pending);
+            else
+                Flush(canvas, image, sampling, additive, atlasBuffer, count);
+        }
+        if (pending != 0 && !nextAdditive)
+            FlushAdditive(canvas, sampling, ref pending);
+    }
+
+    // Keep a bounded set of short runs for alternating particles and glyphs.
+    // Each draw still samples its own image, including its own mip chain.
+    private void QueueAdditive(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, int count, ref int pending)
+    {
+        additiveRuns ??= new AdditiveRun[MaxAdditiveTextures];
+        var i = 0;
+        while (i < pending && additiveRuns[i].Image != image)
+            i++;
+        if (i == additiveRuns.Length)
+        {
+            FlushAdditive(canvas, sampling, ref pending);
+            i = 0;
+        }
+
+        ref var run = ref additiveRuns[i];
+        if (i == pending)
+        {
+            pending++;
+            run.Image = image;
+            run.Sprites ??= new Buffer(AdditiveCapacity);
+            run.Count = 0;
+        }
+        else if (run.Count + count > AdditiveCapacity)
+        {
+            Flush(canvas, image, sampling, true, run.Sprites, run.Count);
+            run.Count = 0;
+        }
+        atlasBuffer.CopyTo(run.Sprites, run.Count, count);
+        run.Count += count;
+    }
+
+    private void FlushAdditive(SKCanvas canvas, SKSamplingOptions sampling, ref int pending)
+    {
+        foreach (ref var run in additiveRuns.AsSpan(0, pending))
+        {
+            Flush(canvas, run.Image, sampling, true, run.Sprites, run.Count);
+            run.Image = null;
+        }
+        pending = 0;
+    }
+
+    private void Flush(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, bool additive, Buffer batch, int count)
     {
         // Modulate tints each texture sample. The paint controls blending onto the destination.
         if (atlasAdditive != additive)
@@ -429,11 +577,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             var length = (count + step - 1) & -step;
             buffer = length == capacity ? batch : tails[length] ??= new Buffer(length);
             if (buffer != batch)
-            {
-                Array.Copy(batch.Sources, buffer.Sources, count);
-                Array.Copy(batch.Transforms, buffer.Transforms, count);
-                Array.Copy(batch.Colors, buffer.Colors, count);
-            }
+                batch.CopyTo(buffer, 0, count);
             Array.Clear(buffer.Transforms, count, length - count);
         }
         if (plain)
