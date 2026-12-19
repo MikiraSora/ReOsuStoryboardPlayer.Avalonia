@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging;
 using ReOsuStoryboardPlayer.Avalonia.Models;
 using ReOsuStoryboardPlayer.Avalonia.Services.Audio;
 using ReOsuStoryboardPlayer.Avalonia.Services.Dialog;
+using ReOsuStoryboardPlayer.Avalonia.Services.Navigation;
+using ReOsuStoryboardPlayer.Avalonia.Services.Render;
 using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using ReOsuStoryboardPlayer.Avalonia.Services.Window;
 using ReOsuStoryboardPlayer.Avalonia.Utils.MethodExtensions;
@@ -22,6 +24,9 @@ public partial class PlayPageViewModel : PageViewModelBase
     private readonly ILogger<PlayPageViewModel> logger;
     private readonly IStoryboardLoadDialog storyboardLoadDialog;
     private readonly IWindowManager windowManager;
+    private readonly IPageNavigationManager navigation;
+    private readonly IRenderManager renderManager;
+    private readonly string homeWindowTitle;
 
     [ObservableProperty]
     private IAudioPlayer audioPlayer;
@@ -65,13 +70,18 @@ public partial class PlayPageViewModel : PageViewModelBase
         IStoryboardLoadDialog storyboardLoadDialog,
         ILogger<PlayPageViewModel> logger,
         IWindowManager windowManager,
-        IAudioManager audioManager)
+        IAudioManager audioManager,
+        IPageNavigationManager navigation,
+        IRenderManager renderManager)
     {
         this.dialogManager = dialogManager;
         this.storyboardLoadDialog = storyboardLoadDialog;
         this.logger = logger;
         this.windowManager = windowManager;
         this.audioManager = audioManager;
+        this.navigation = navigation;
+        this.renderManager = renderManager;
+        homeWindowTitle = windowManager?.MainWindowTitle;
     }
 
     internal event Action PlaybackChanged;
@@ -156,6 +166,23 @@ public partial class PlayPageViewModel : PageViewModelBase
 
     [RelayCommand]
     private void Stop() => AudioPlayer?.Stop();
+
+    [RelayCommand]
+    private async Task ReturnHome()
+    {
+        using var audio = AudioPlayer;
+        using var storyboard = StoryboardInstance;
+        Stop();
+        AudioPlayer = null;
+        StoryboardInstance = null;
+        if (windowManager.IsFullScreen)
+            CancelFullScreen();
+        windowManager.MainWindowTitle = homeWindowTitle;
+        await navigation.TryPopPage();
+
+        // Let the compositor finish any frame still reading the audio clock or textures.
+        await renderManager.InvokeInRenderAsync(_ => { });
+    }
 
     [RelayCommand]
     private void CancelFullScreen()

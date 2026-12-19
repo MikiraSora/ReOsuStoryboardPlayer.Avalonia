@@ -166,8 +166,7 @@ public partial class HomePageViewModel : PageViewModelBase
         var audio = await audioManager.LoadAudio(instance);
         logger.LogInformationEx($"load storyboard instance successfully, audio: {audio}");
 
-        //switch to play page and never back~
-        var playViewModel = await pageNavigationManager.SetPage<PlayPageViewModel>();
+        var playViewModel = await pageNavigationManager.PushPage<PlayPageViewModel>();
         playViewModel.StoryboardPlayerSetting = StoryboardPlayerSetting;
         playViewModel.StoryboardInstance = instance;
         playViewModel.StoryboardPlayTime = 0;

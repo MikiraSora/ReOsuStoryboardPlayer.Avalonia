@@ -44,16 +44,23 @@
             </Border.CacheMode>
             <Grid Margin="14,10" RowDefinitions="Auto,Auto,Auto">
                 <!--Info-->
-                <TextBlock FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                           IsHitTestVisible="False">
-                    <TextBlock.Text>
-                        <MultiBinding StringFormat="{}{0} - {1}[{2}]">
-                            <Binding Path="StoryboardInstance.StoryboardInfo.Artist" />
-                            <Binding Path="StoryboardInstance.StoryboardInfo.Title" />
-                            <Binding Path="StoryboardInstance.StoryboardInfo.DifficultyName" />
-                        </MultiBinding>
-                    </TextBlock.Text>
-                </TextBlock>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <Button Classes="IconButton" Command="{Binding ReturnHomeCommand}"
+                            IsEnabled="{Binding !LoadStoryboardInstanceCommand.IsRunning}"
+                            AutomationProperties.Name="Back to home" ToolTip.Tip="Back to home">
+                        <ic:SymbolIcon FontSize="20" Symbol="Home" IconVariant="Filled" />
+                    </Button>
+                    <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" IsHitTestVisible="False">
+                        <TextBlock.Text>
+                            <MultiBinding StringFormat="{}{0} - {1}[{2}]">
+                                <Binding Path="StoryboardInstance.StoryboardInfo.Artist" />
+                                <Binding Path="StoryboardInstance.StoryboardInfo.Title" />
+                                <Binding Path="StoryboardInstance.StoryboardInfo.DifficultyName" />
+                            </MultiBinding>
+                        </TextBlock.Text>
+                    </TextBlock>
+                </Grid>
                 <!--Control Buttons-->
                 <FlexPanel Grid.Row="1" Wrap="Wrap" AlignItems="Center" JustifyContent="SpaceBetween"
                            ColumnSpacing="6" RowSpacing="4">

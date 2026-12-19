@@ -66,7 +66,7 @@ public sealed class PlayerSettingsTests
     public void VolumeFollowsThePlayerAcrossMapsAndUnmuteRestoresThePreviousLevel()
     {
         var settings = new StoryboardPlayerSetting { Volume = .4f };
-        var player = new PlayPageViewModel(null, null, null, null, null)
+        var player = new PlayPageViewModel(null, null, null, null, null, null, null)
             { StoryboardPlayerSetting = settings, AudioPlayer = new Audio() };
         Assert.Equal(.4f, player.AudioPlayer.Volume);
         player.PlaybackVolume = .32f;
