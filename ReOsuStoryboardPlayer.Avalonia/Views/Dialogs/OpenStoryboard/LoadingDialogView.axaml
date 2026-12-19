@@ -14,6 +14,7 @@
     </Design.DataContext>
 
     <Grid ColumnDefinitions="Auto,*" Margin="10">
+        <ProgressBar VerticalAlignment="Center" IsIndeterminate="True" Width="50" Height="10" />
         <TextBlock Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding Message}" Margin="4,2" />
     </Grid>
 </views:ViewBase>
