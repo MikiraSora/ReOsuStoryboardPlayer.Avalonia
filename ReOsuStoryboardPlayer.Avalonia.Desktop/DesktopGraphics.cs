@@ -100,6 +100,7 @@ internal sealed class DesktopGraphics : IGraphicsService
         }
         var win32 = new Win32PlatformOptions
         {
+            OverlayPopups = true,
             RenderingMode = modes,
             // WinUI composition drives the whole render loop from DWM commits.
             // Use a window surface so ANGLE honors EGL's swap interval, including on fallback.

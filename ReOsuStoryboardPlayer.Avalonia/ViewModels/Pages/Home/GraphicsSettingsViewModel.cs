@@ -26,8 +26,8 @@ public sealed partial class GraphicsSettingsViewModel : ObservableObject
     [
         new(GraphicsApi.Auto, "Automatic"),
         new(GraphicsApi.Vulkan, "Vulkan"),
-        new(GraphicsApi.OpenGL, "OpenGL (WGL)"),
         new(GraphicsApi.Angle, "ANGLE (Direct3D 11)"),
+        new(GraphicsApi.OpenGL, "OpenGL (WGL)"),
         new(GraphicsApi.Software, "Software (CPU)")
     ];
 

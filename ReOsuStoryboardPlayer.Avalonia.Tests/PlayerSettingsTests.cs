@@ -82,6 +82,15 @@ public sealed class PlayerSettingsTests
     }
 
     [Fact]
+    public void GraphicsMenuListsAutomaticThenTheWindowsFallbackOrder()
+    {
+        var vm = new GraphicsSettingsViewModel(new StoryboardPlayerSetting(), new Graphics());
+        var order = Desktop.WindowsGraphicsPolicy.Select(GraphicsApi.Auto, false, _ => true);
+
+        Assert.Equal(order.Prepend(GraphicsApi.Auto), vm.Apis.Select(choice => choice.Api));
+    }
+
+    [Fact]
     public void RestartIsOnlyPendingForEffectiveGraphicsChanges()
     {
         var settings = new StoryboardPlayerSetting { GraphicsApi = GraphicsApi.Vulkan };
