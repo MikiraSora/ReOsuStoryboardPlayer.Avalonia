@@ -10,6 +10,8 @@ dotnet run -c Release --project ReOsuStoryboardPlayer.Avalonia.Benchmarks -- --w
 
 Each directory and millisecond position selects one fixed scene. The benchmark opens a 1904 × 984 window outside the desktop and uses the normal player, overlay and swapchain with no FPS limit. The graphics API and GPU come from `setting.json` beside the benchmark executable. Check the reported active backend for fallback. After 1.2 seconds of warmup, each measurement counts new playback clock samples over 2.4 seconds. The final overlay text covers a shorter interval. Window occlusion and driver power management can affect the results.
 
+Use `--window-live` in place of `--window` to advance the clock at normal playback speed from each selected position after warmup. This exercises changing sprite runs and batch boundaries without decoding audio. Compare the reported `Fps` across several runs with the same starting positions. It measures frame generation, which can exceed the display refresh rate.
+
 ## Full GPU replay
 
 Each sample advances the storyboard clock by 1/60 second.

@@ -157,19 +157,22 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
         }
         var atlas = !antialias && quality is (StoryboardFilterQuality.None or StoryboardFilterQuality.Low)
             ? resources.Atlas?.Image : null;
+        var batchImages = batchMixedTransforms && !antialias && quality == StoryboardFilterQuality.Low;
+        mesh.BeginFrame(resources, sampling);
         string lastPath = null;
         SKImage texture = null;
         SKImage current = null;
         SKImage meshTexture = null;
-        SKImage image = null;
+        SKImage batchImage = null;
         SKRect source = default;
         var halfWidth = 0f;
         var halfHeight = 0f;
         var additive = false;
         var count = 0;
 
-        foreach (ref readonly var obj in objects)
+        for (var i = 0; i < objects.Length; i++)
         {
+            ref readonly var obj = ref objects[i];
             if (obj.Color.W == 0 || obj.Scale.X == 0 || obj.Scale.Y == 0)
                 continue;
 
@@ -193,7 +196,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             // Most particles are centred and unrotated. Feed the current atlas
             // batch directly, without converting half-precision anchor offsets.
             var scale = obj.Scale.X;
-            if (current == image && additive == obj.IsAdditive && mesh.Count == 0 &&
+            if (current == batchImage && additive == obj.IsAdditive && mesh.Count == 0 &&
                 scale > 0 && scale == obj.Scale.Y && obj.Rotate == 0 &&
                 !obj.IsHorizonFlip && !obj.IsVerticalFlip &&
                 obj.OriginOffset.X.IsZero && obj.OriginOffset.Y.IsZero)
@@ -209,7 +212,7 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                 batch.Colors[count] = new SKColor(obj.Color.X, obj.Color.Y, obj.Color.Z, obj.Color.W);
                 if (++count == capacity)
                 {
-                    Flush(canvas, image, sampling, additive, count);
+                    Flush(canvas, batchImage, sampling, additive, count);
                     count = 0;
                 }
                 continue;
@@ -229,19 +232,31 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
 
             // RSXform cannot express a reflection or different X/Y scales. DrawAtlas
             // also ignores antialiasing at the edges of individual quads.
-            var useMesh = current == atlas && (sx != sy
-                ? obj.Rotate == 0 || batchRotatedTransforms
-                : mesh.Count > 0 && (batchMixedTransforms
-                    ? additive == obj.IsAdditive
-                    : obj.Rotate == 0 && texture == meshTexture));
-            if (mesh.Count > 0 && (!useMesh || additive != obj.IsAdditive))
-                FlushMesh(canvas, atlas, sampling, additive);
+            var sameTexture = mesh.Count > 0 && current == batchImage;
+            bool useMesh;
+            if (current == atlas)
+            {
+                useMesh = sx != sy
+                    ? obj.Rotate == 0 || batchRotatedTransforms
+                    : sameTexture && (batchMixedTransforms
+                        ? additive == obj.IsAdditive
+                        : obj.Rotate == 0 && texture == meshTexture);
+            }
+            else
+            {
+                // Larger textures cannot share the atlas, but adjacent quads can
+                // still share a shader. Leave isolated images on DrawImage.
+                useMesh = batchImages && sx != sy && ((sameTexture && additive == obj.IsAdditive) ||
+                    (i + 1 < objects.Length && CanBatchTogether(obj, objects[i + 1])));
+            }
+            if (mesh.Count > 0 && (!useMesh || !sameTexture || additive != obj.IsAdditive))
+                FlushMesh(canvas, batchImage, additive);
 
             if (useMesh || sx != sy || antialias)
             {
                 if (count != 0)
                 {
-                    Flush(canvas, image, sampling, additive, count);
+                    Flush(canvas, batchImage, sampling, additive, count);
                     count = 0;
                 }
                 if (useMesh)
@@ -263,10 +278,11 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                             ox * sx, oy * sy, (ox + source.Width) * sx, (oy + source.Height) * sy);
                     }
 
+                    batchImage = current;
                     meshTexture = texture;
                     additive = obj.IsAdditive;
                     if (mesh.Count == mesh.Capacity)
-                        FlushMesh(canvas, atlas, sampling, additive);
+                        FlushMesh(canvas, batchImage, additive);
                     continue;
                 }
                 ImageCalls++;
@@ -276,14 +292,14 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             }
 
             // Only combine adjacent sprites. Sorting by texture would change alpha compositing.
-            if (current != image || additive != obj.IsAdditive)
+            if (current != batchImage || additive != obj.IsAdditive)
             {
                 if (count != 0)
                 {
-                    Flush(canvas, image, sampling, additive, count);
+                    Flush(canvas, batchImage, sampling, additive, count);
                     count = 0;
                 }
-                image = current;
+                batchImage = current;
                 additive = obj.IsAdditive;
             }
 
@@ -312,16 +328,21 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
             batch.Colors[count] = color;
             if (++count == capacity)
             {
-                Flush(canvas, image, sampling, additive, count);
+                Flush(canvas, batchImage, sampling, additive, count);
                 count = 0;
             }
         }
 
         if (count != 0)
-            Flush(canvas, image, sampling, additive, count);
+            Flush(canvas, batchImage, sampling, additive, count);
         if (mesh.Count > 0)
-            FlushMesh(canvas, atlas, sampling, additive);
+            FlushMesh(canvas, batchImage, additive);
     }
+
+    private static bool CanBatchTogether(in StoryboardSprite obj, in StoryboardSprite next) =>
+        obj.IsAdditive == next.IsAdditive && obj.ImageFilePath == next.ImageFilePath &&
+        next.Color.W != 0 && next.Scale.X != 0 && next.Scale.Y != 0 &&
+        (next.IsHorizonFlip ? -next.Scale.X : next.Scale.X) != (next.IsVerticalFlip ? -next.Scale.Y : next.Scale.Y);
 
     // A rotated sprite can be separated from the clip on a screen axis or on
     // one of its own axes. Test the latter too for long, narrow sprites.
@@ -346,11 +367,11 @@ internal sealed class StoryboardSpriteRenderer : IDisposable
                MathF.Abs(dy * cos - dx * sin) > height + clipX * s + clipY * c + guard;
     }
 
-    private void FlushMesh(SKCanvas canvas, SKImage atlas, SKSamplingOptions sampling, bool additive)
+    private void FlushMesh(SKCanvas canvas, SKImage image, bool additive)
     {
         SpritesDrawn += mesh.Count;
         MeshCalls++;
-        mesh.Draw(canvas, atlas, sampling, additive, counted);
+        mesh.Draw(canvas, image, additive, counted);
     }
 
     private void Flush(SKCanvas canvas, SKImage image, SKSamplingOptions sampling, bool additive, int count)

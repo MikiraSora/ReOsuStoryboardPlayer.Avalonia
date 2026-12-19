@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
+using ReOsuStoryboardPlayer.Avalonia.Services.Storyboards;
 using SkiaSharp;
 
 namespace ReOsuStoryboardPlayer.Avalonia.UI.Controls;
@@ -35,7 +37,9 @@ internal sealed class SpriteMesh(int capacity) : IDisposable
     private readonly Buffer batch = new(capacity);
     private readonly Buffer[] tails = new Buffer[BitOperations.Log2((uint)capacity)];
     private readonly SKPaint paint = new();
-    private SKImage atlas;
+    private readonly Dictionary<SKImage, SKShader> shaders = new(ReferenceEqualityComparer.Instance);
+    private StoryboardResource resources;
+    private SKImage currentImage;
     private SKSamplingOptions sampling;
     private bool additiveBlend;
     public int Count { get; private set; }
@@ -76,14 +80,28 @@ internal sealed class SpriteMesh(int capacity) : IDisposable
         return i;
     }
 
-    public void Draw(SKCanvas canvas, SKImage image, SKSamplingOptions options, bool additive, bool counted)
+    public void BeginFrame(StoryboardResource source, SKSamplingOptions options)
     {
-        if (atlas != image || sampling != options)
+        if (resources == source && sampling == options)
+            return;
+
+        // Shaders retain their textures. Never carry them into another storyboard.
+        ClearShaders();
+        resources = source;
+        sampling = options;
+    }
+
+    public void Draw(SKCanvas canvas, SKImage image, bool additive, bool counted)
+    {
+        if (currentImage != image)
         {
-            using var shader = image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, options);
+            if (!shaders.TryGetValue(image, out var shader))
+            {
+                shader = image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling);
+                shaders.Add(image, shader);
+            }
             paint.Shader = shader;
-            atlas = image;
-            sampling = options;
+            currentImage = image;
         }
         if (additiveBlend != additive)
         {
@@ -116,5 +134,21 @@ internal sealed class SpriteMesh(int capacity) : IDisposable
             SKBlendMode.Modulate, buffer.Indices, paint);
     }
 
-    public void Dispose() => paint.Dispose();
+    private void ClearShaders()
+    {
+        if (shaders.Count == 0)
+            return;
+        paint.Shader = null;
+        currentImage = null;
+        foreach (var shader in shaders.Values)
+            shader.Dispose();
+        shaders.Clear();
+    }
+
+    public void Dispose()
+    {
+        ClearShaders();
+        resources = null;
+        paint.Dispose();
+    }
 }
